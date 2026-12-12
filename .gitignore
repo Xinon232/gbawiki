@@ -4,3 +4,4 @@ tests/bench/*.gba
 tests/bench/blob.bin
 tests/bench/runner
 __pycache__/
+app/build/
