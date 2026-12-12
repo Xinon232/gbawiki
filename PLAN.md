@@ -4,7 +4,27 @@ The full English Wikipedia on the Game Boy Advance, read from the SD card.
 By Halim Jarrar, in the style of our other GBA apps (gbareader, gbawriter,
 gbavocab, gbamp3, kokoSD), reusing their code where it fits.
 
-Status: planned, nothing built yet.
+Status: step 1 done (format, builder, reader check, GBA decode speed).
+
+## Step 1 results (Simple English Wikipedia, December 2026 dump)
+
+| | |
+|---|---|
+| Articles | 285,998, plus 115,145 redirects |
+| Plain text with sections, Facts and links | 453.8 MB |
+| Compressed (raw deflate, 32 KiB blocks, shared dictionary) | 171.4 MB (38 %) |
+| All card files | 183.4 MB |
+| Build time | 5 minutes on 3 CPU cores |
+| Title search | 15 sector reads (512 bytes each) at most |
+| GBA: inflating one 32 KiB block | about 90 ms (ARM code in IWRAM); 165 ms as Thumb from ROM |
+
+Other block sizes and LZMA were compared on the same text: 64 KiB blocks
+save about 1 % more, LZMA about 2 %, so deflate in 32 KiB blocks stays
+(the decoder is already in gbareader and fast on the GBA).
+
+**Full English estimate from these numbers:** about 24 GB of plain text,
+**about 9 GB of card files** (32 GB card recommended, a 16 GB card fits),
+title index about 430 MB, a build of about 2 hours on 8 cores.
 
 ## Decisions
 
@@ -81,8 +101,9 @@ Distance driven   7.73 km
 
 ## The rest of the app (v1)
 
-- **Search**: type with gbawriter's typing system (the D-pad plus B / A / R,
-  L for more letters). Titles that start with what you typed are listed as
+- **Search**: typed **only** with gbawriter's typing system (the D-pad plus
+  B / A / R, L for more letters); there is no on-screen keyboard or other
+  input method. Titles that start with what you typed are listed as
   you type; redirects lead to their article ("USA" -> "United States").
 - **Links**: links in the text are underlined; Up / Down in the reader scroll,
   R moves to the next link on the screen, A follows it, B goes back to where

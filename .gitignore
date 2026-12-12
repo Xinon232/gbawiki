@@ -1,0 +1,6 @@
+tests/bench/*.o
+tests/bench/*.elf
+tests/bench/*.gba
+tests/bench/blob.bin
+tests/bench/runner
+__pycache__/
