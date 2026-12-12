@@ -146,13 +146,19 @@ def t_reader(c):
     big = max(range(len(secs)), key=lambda i: secs[i][4])
     k = keys('+60:', open_article('abba'), *downs(secs, big), '+10:A', f'w{SCR["READER"]}:', *(['+6:DOWN'] * 5))
     d1 = c.run(keys(k, '+20:'))
-    d2 = c.run(keys(k, '+10:L', f'w{SCR["ARTICLE"]}:', '+20:UP', '+10:UP', '+20:L', f'w{SCR["READER"]}:', '+20:'))
-    check('L closes the reader and opens the same section again at the same line',
+    d2 = c.run(keys(k, '+10:B', f'w{SCR["ARTICLE"]}:', '+20:UP', '+10:UP', '+20:L', f'w{SCR["READER"]}:', '+20:'))
+    check('B closes the reader; L on the sections opens the same section again at the same line',
           d1['line_top'] > 0 and d2['screen'] == SCR['READER'] and d2['section'] == big and d2['line_top'] == d1['line_top'] and d2['reopened'] >= 1,
           f"top {d1['line_top']} -> {d2['line_top']} section {d2['section']} reopened {d2['reopened']}")
     d3 = c.run(keys(k, '+10:B', f'w{SCR["ARTICLE"]}:', '+20:A', f'w{SCR["READER"]}:', '+20:'))
     check('B goes to the sections; A on the same section keeps the place too',
           d3['screen'] == SCR['READER'] and d3['line_top'] == d1['line_top'], f"top {d3['line_top']}")
+    summ = next((i for i, s in enumerate(secs) if s[2] == 'Summary'), 0)
+    d4 = c.run(keys(k, '+10:SELECT', '+60:'))
+    check('SELECT while reading: the Summary, at its start', d4['screen'] == SCR['READER'] and d4['section'] == summ and d4['line_top'] == 0
+          and d4['to_summary'] == 1, f"section {d4['section']}/{summ} top {d4['line_top']} screen {d4['screen']}")
+    d5 = c.run(keys(k, '+10:SELECT', '+60:B', f'w{SCR["ARTICLE"]}:', '+20:SELECT', '+40:'))
+    check('SELECT on the sections does nothing (no Settings)', d5['screen'] == SCR['ARTICLE'], f"screen {d5['screen']}")
 
 
 def t_links(c):
@@ -167,6 +173,14 @@ def t_links(c):
     check(f'R picks a link ({title}), A follows it to another article',
           d1['link_sel'] != 0xFFFF and d2['links_followed'] == 1 and d2['history'] == 1 and d2['article'] != aid,
           f"sel {d1['link_sel']} followed {d2['links_followed']} misses {d2['link_misses']} history {d2['history']} article {d2['article']}")
+    base = keys('+60:', open_article(title), '+10:A', f'w{SCR["READER"]}:')
+    dl = c.run(keys(base, '+20:L', '+20:'))
+    dll = c.run(keys(base, '+20:L', '+10:L', '+20:'))
+    drl = c.run(keys(base, '+20:R', '+10:L', '+20:'))
+    check('L picks the last link on the screen, L again the one before; R then L: none',
+          dl['link_sel'] != 0xFFFF and (dl['links_shown'] == 1 or (dl['link_sel'] != d1['link_sel'] and dll['link_sel'] not in (0xFFFF, dl['link_sel'])))
+          and drl['link_sel'] == 0xFFFF,
+          f"L {dl['link_sel']} LL {dll['link_sel']} R {d1['link_sel']} RL {drl['link_sel']} shown {dl['links_shown']}")
     d3 = c.run(keys(k, '+20:A', f'w{SCR["ARTICLE"]}:', '+30:B', f'w{SCR["READER"]}:', '+30:'))
     check('B on the linked article\'s sections returns to the previous article\'s reader, same line',
           d3['article'] == aid and d3['screen'] == SCR['READER'] and d3['history'] == 0 and d3['line_top'] == d1['line_top'],
@@ -228,14 +242,8 @@ def t_settings(c):
     d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+8:DOWN', '+10:A', '+80:'))
     check('START+B on the search: Settings; Random article opens an article',
           d['randoms'] == 1 and d['screen'] in (SCR['ARTICLE'], SCR['READER']), f"randoms {d['randoms']} screen {d['screen']}")
-    d = c.run(keys('+60:', open_article('abba'), '+20:SELECT', f'w{SETTINGS}:', '+20:B', f'w{SCR["ARTICLE"]}:', '+20:'))
-    check('SELECT on the sections: Settings, B back to them', d['screen'] == SCR['ARTICLE'] and d['article'] == c.aid('ABBA'),
-          f"screen {d['screen']}")
-    k = keys('+60:', open_article('abba'), '+10:A', f'w{SCR["READER"]}:', '+20:DOWN', '+8:DOWN', '+8:DOWN')
-    d1 = c.run(keys(k, '+20:'))
-    d2 = c.run(keys(k, '+20:SELECT', f'w{SETTINGS}:', '+20:B', f'w{SCR["READER"]}:', '+20:'))
-    check('SELECT while reading: Settings, B back at the same line', d2['screen'] == SCR['READER'] and d2['line_top'] == d1['line_top'],
-          f"screen {d2['screen']} top {d2['line_top']}/{d1['line_top']}")
+    d = c.run(keys('+60:START+SELECT', '+60:'))
+    check('START+SELECT on the search: no Settings (only START+B)', d['screen'] == SCR['SEARCH'], f"screen {d['screen']}")
     d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+8:DOWN', '+8:DOWN', '+10:A', f'w{SCR["ABOUT"]}:', '+20:'))
     check('Settings > About', d['screen'] == SCR['ABOUT'], f"screen {d['screen']}")
     d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:A', '+30:'))
@@ -284,6 +292,13 @@ def t_bookmarks(c):
           f"screen {d['screen']} count {d['count']}")
     d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+10:A', f'w{SCR["BOOKMARKS"]}:', '+20:A', '+60:'), img=img)
     check('A on a bookmark opens the article', d['screen'] == SCR['ARTICLE'] and d['article'] == ab, f"screen {d['screen']} article {d['article']}")
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+10:A', f'w{SCR["BOOKMARKS"]}:', '+20:A:10', '+0:A+DOWN:4', '+0:A:10', '+40:'), img=img)
+    bm = common.card_read(img, f'/gbawiki/{c.name}.bmk', c.work)
+    check('A held + Down moves the bookmark down (saved), the list stays open', d['screen'] == SCR['BOOKMARKS'] and d['sel'] == 1
+          and d['bookmarks_moved'] == 1 and bm == f'{t}\nABBA\n'.encode(), f"screen {d['screen']} sel {d['sel']} file {bm!r}")
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+10:A', f'w{SCR["BOOKMARKS"]}:', '+20:DOWN', '+10:A:10', '+0:A+UP:4', '+0:A:10', '+40:'), img=img)
+    bm = common.card_read(img, f'/gbawiki/{c.name}.bmk', c.work)
+    check('A held + Up moves it back up', d['sel'] == 0 and bm == b'ABBA\n' + (t + '\n').encode(), f"sel {d['sel']} file {bm!r}")
     d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+10:A', f'w{SCR["BOOKMARKS"]}:', '+20:START', f'w{SCR["CONFIRM"]}:',
                    '+20:A', f'w{SCR["BOOKMARKS"]}:', '+30:'), img=img)
     check('START on a bookmark asks; No keeps it', d['count'] == 2 and d['bookmarks_deleted'] == 0, f"count {d['count']}")

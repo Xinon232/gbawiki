@@ -18,7 +18,7 @@
 #include "wiki.h"
 #include "writer_glue.h"
 
-#define VERSION "1.1"
+#define VERSION "1.2"
 #define C_LINK RGB15(0, 6, 20)        /* link text */
 #define C_ULINE RGB15(16, 22, 31)     /* its underline */
 #define C_LABEL RGB15(12, 12, 12)     /* Facts labels */
@@ -490,15 +490,11 @@ static void sec_row(const struct list *l, unsigned i, struct row *o) {
 /* The article's sections; returns GO_SEARCH or GO_READER (a section open). */
 static int article(int sel) {
   struct list l = {.title = art_title, .count = nsecs, .sel = sel < 0 ? 0 : (unsigned)sel,
-                   .exits = KEY_A | KEY_B | KEY_L | KEY_SELECT | KEY_START, .screen = SCR_ARTICLE, .row = sec_row,
+                   .exits = KEY_A | KEY_B | KEY_L | KEY_START, .screen = SCR_ARTICLE, .row = sec_row,
                    .empty = "This article has no text."};
   STATS->article = cur_art;
   unsigned k = list_run(&l);
   if (k == KEY_START) { bookmark_current(); return GO_ARTICLE; }
-  if (k == KEY_SELECT) {
-    int r = settings();
-    return r == SET_ARTICLE ? GO_NEWART : r == SET_EDITION ? GO_NEWED : GO_ARTICLE;
-  }
   if (k == KEY_L) {
     if (last_sec < 0) return GO_ARTICLE;
     STATS->reopened++;
@@ -558,31 +554,42 @@ static int reader(void) {
       if (top != old) moved = 1;
     }
     if (moved) draw_reader();
-    if (p & KEY_R) {                         /* the next link on the screen */
-      if (nshown) {
-        unsigned k = 0;
-        if (link_sel >= 0)
-          for (unsigned i = 0; i < nshown; i++) if (shown_links[i] == link_sel) { k = i + 1; break; }
-        link_sel = k < nshown ? shown_links[k] : -1;
-        draw_reader();
-      }
+    if ((p & KEY_R) && nshown) {             /* R: the first link on the screen, then the next */
+      unsigned k = 0;
+      if (link_sel >= 0)
+        for (unsigned i = 0; i < nshown; i++) if (shown_links[i] == link_sel) { k = i + 1; break; }
+      link_sel = k < nshown ? shown_links[k] : -1;
+      draw_reader();
+    }
+    if ((p & KEY_L) && nshown) {             /* L: the last link on the screen, then the one before */
+      int k = (int)nshown - 1;
+      if (link_sel >= 0)
+        for (unsigned i = 0; i < nshown; i++) if (shown_links[i] == link_sel) { k = (int)i - 1; break; }
+      link_sel = k >= 0 ? shown_links[k] : -1;
+      draw_reader();
     }
     if ((p & KEY_A) && link_sel >= 0) {
       if (follow_link()) return GO_ARTICLE;
       draw_reader();
     }
-    if (p & (KEY_B | KEY_L)) {
+    if (p & KEY_B) {
       sec_top[cur_sec] = (uint16_t)top;
       last_sec = cur_sec;
       return GO_ARTICLE;
     }
     if (p & KEY_START) { bookmark_current(); input_reset(); draw_reader(); }
-    if (p & KEY_SELECT) {
+    if (p & KEY_SELECT) {                    /* SELECT: back to the Summary, at its start */
+      int s = -1;
+      for (unsigned i = 0; i < nsecs && s < 0; i++) if (secs[i].kind == K_SUMMARY && secs[i].len) s = (int)i;
+      if (s < 0) for (unsigned i = 0; i < nsecs && s < 0; i++) if (secs[i].len) s = (int)i;
       sec_top[cur_sec] = (uint16_t)top;
-      last_sec = cur_sec;
-      int r = settings();
-      if (r == SET_ARTICLE) return GO_NEWART;
-      if (r == SET_EDITION) return GO_NEWED;
+      if (s >= 0 && s != cur_sec) {
+        busy("Opening...");
+        if (!open_section(s)) message("gbawiki", "The section could not be read.\n\nA: OK");
+      }
+      top = 0;
+      link_sel = -1;
+      STATS->to_summary++;
       input_reset();
       draw_reader();
     }
@@ -591,6 +598,7 @@ static int reader(void) {
 
 /* ---- search ---- */
 #define RESULTS 64
+#define SEARCH_HINT "START+B: Settings   START+A: Open"
 #define RES_ROWS 7                         /* (rows that fit under the typed line: 34 + 7 * 16 = 146) */
 static struct wiki_hit res[RESULTS];
 static unsigned nres, res_sel, res_top;
@@ -680,6 +688,8 @@ static void draw_search(void) {
     txt_draw(6, y, 0, x1, cut, 0, C_BLACK);
     if (h->redirect) small_draw(234 - (int)small_width("->"), y + 5, "->", C_GREY);
   }
+  ui_fill(0, 146, 240, 14, C_WHITE);           /* the keys, small and light grey */
+  small_draw((240 - (int)small_width(SEARCH_HINT)) / 2, 150, SEARCH_HINT, C_LIGHT);
   STATS->screen = SCR_SEARCH;
   STATS->sel = res_sel;
   STATS->top = res_top;
@@ -721,7 +731,7 @@ static int search(void) {
       message("gbawiki", "The article could not be read.\n\nA: OK");
       redraw = 1;
     }
-    if (f & (WRITER_START_B | WRITER_START_SELECT)) {
+    if (f & WRITER_START_B) {
       int r = settings();
       if (r == SET_ARTICLE) return GO_ARTICLE;
       if (r == SET_EDITION) new_edition();
@@ -733,13 +743,13 @@ static int search(void) {
   }
 }
 
-/* ---- settings (START+B on the search, SELECT in an article) ---- */
+/* ---- settings (START+B on the search) ---- */
 static const char *const about_titles[] = {"About gbawiki", "Searching", "Reading"};
 static const char *const about_lines[][9] = {
   {"gbawiki " VERSION " by halimj", "Wikipedia from the SD card.", "", "Text: Wikipedia (CC BY-SA 4.0).",
    "Typing: GBAWriter's (GPL-3.0).", "SD: gbaSD. Inflate: miniz (MIT).", "Font: SuperFW (Latin, Greek,", "Cyrillic).", "Left / Right: more"},
-  {"#Typing (as gbawriter)", "Hold a D-pad direction, tap", "B / A / R for its letters;", "L: more letters. A alone:", "space, B alone: delete.", "#Results", "START+Up/Down: choose,", "START+L/R: a page, START:", "open, START+B: settings"},
-  {"#An article", "A: open a section, L: the one", "read last, B: back, START:", "bookmark, SELECT: settings", "#Reading", "Up/Down: scroll, Left/Right:", "a page; L or B: the sections", "(L opens it again); R: next", "link, A: follow it"},
+  {"#Typing (as gbawriter)", "Hold a D-pad direction, tap", "B / A / R for its letters;", "L: more letters. A alone:", "space, B alone: delete.", "#Results", "START+Up/Down: choose,", "START+L/R: a page, START+A:", "open, START+B: settings"},
+  {"#An article", "A: open a section, L: the one", "read last, B: back,", "START: bookmark", "#Reading", "Up/Down: scroll, Left/Right: a", "page; R / L: next / last link,", "A: follow it; B: the sections;", "SELECT: the Summary"},
 };
 
 static char ed_names[WIKI_MAX_EDITIONS][20];
@@ -822,10 +832,10 @@ static void bm_row(const struct list *l, unsigned i, struct row *o) {
   fmt_s(o->text, bms[i]);
 }
 
-/* the bookmarks: A opens one (1), START deletes one (asks first), B back (0) */
+/* the bookmarks: A opens one (1); A held + Up / Down moves it; START deletes one (asks first), B back (0) */
 static int bookmarks(void) {
   struct list l = {.title = "Bookmarks", .count = nbms, .exits = KEY_A | KEY_B | KEY_START, .screen = SCR_BOOKMARKS,
-                   .row = bm_row, .empty = "No bookmarks yet.\n\nSTART in an article\nbookmarks it."};
+                   .row = bm_row, .empty = "No bookmarks yet.\n\nSTART in an article\nbookmarks it.\n\nHold A + Up / Down: move one.\nSTART: delete one."};
   for (;;) {
     l.count = nbms;
     if (l.sel >= nbms && nbms) l.sel = nbms - 1;
@@ -841,6 +851,28 @@ static int bookmarks(void) {
         if (!bm_save()) message("Bookmarks", "The bookmarks could not be\nsaved on the SD card.\n\nA: OK");
         STATS->bookmarks_deleted++;
       }
+      continue;
+    }
+    /* A: held with Up / Down it moves the bookmark (as gbamp3's queue); let go unmoved, it opens */
+    int moved = 0;
+    for (;;) {
+      ui_wait_frame();
+      unsigned p = input_frame();
+      if (!(input_held & KEY_A)) break;
+      int d = (p & KEY_UP) ? -1 : (p & KEY_DOWN) ? 1 : 0;
+      if (!d || (d < 0 && !l.sel) || (d > 0 && l.sel + 1 >= nbms)) continue;
+      static char tmp[BM_LEN];
+      unsigned o = l.sel + (unsigned)d;
+      memcpy(tmp, bms[l.sel], BM_LEN);
+      memcpy(bms[l.sel], bms[o], BM_LEN);
+      memcpy(bms[o], tmp, BM_LEN);
+      l.sel = o;
+      moved = 1;
+      STATS->bookmarks_moved++;
+      list_draw(&l);
+    }
+    if (moved) {
+      if (!bm_save()) message("Bookmarks", "The bookmarks could not be\nsaved on the SD card.\n\nA: OK");
       continue;
     }
     uint32_t a;

@@ -400,7 +400,7 @@ int main(int argc, char **argv) {
   U(magic); U(state); U(error); U(cart); U(screen); U(sel); U(top); U(count); U(presents); U(pal_frees); U(pal_used); U(guard); U(vblanks); U(input_gap_max);
   U(wiki_ok); U(articles); U(index_entries); U(results); U(article); U(section); U(sections); U(line_top); U(lines); U(text_len); U(link_sel); U(links_shown);
   U(idx_reads); U(blk_inflates); U(inflate_cycles_max); U(inflate_errors); U(opens); U(history); U(links_followed); U(link_misses);
-  U(search_cycles_max); U(open_cycles_max); U(layout_cycles_max); U(truncated); U(reopened); U(typed_len); U(randoms); U(editions_switched); U(bookmarks); U(bookmarked); U(bookmarks_deleted);
+  U(search_cycles_max); U(open_cycles_max); U(layout_cycles_max); U(truncated); U(reopened); U(typed_len); U(randoms); U(editions_switched); U(bookmarks); U(bookmarked); U(bookmarks_deleted); U(bookmarks_moved); U(to_summary);
   { const uint8_t *tb = rtc_written;                /* the last date/time the app wrote to the clock */
     printf("\"rtc_bytes\":\"%02x %02x %02x %02x %02x %02x %02x\",", tb[0], tb[1], tb[2], tb[3], tb[4], tb[5], tb[6]); }
   printf("\"seek\":[");

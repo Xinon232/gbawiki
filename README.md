@@ -25,17 +25,19 @@ changes it later.
 
 - **Search**: hold a D-pad direction (with L: the second set) and tap B / A
   / R for its letters; A alone: space, B alone: delete. START+Up / Down
-  choose a result, START+L / R move a page, START opens it. Accents, spaces
-  and punctuation do not matter. START+B: Settings.
+  choose a result, START+L / R move a page, START+A (or START alone) opens
+  it. Accents, spaces and punctuation do not matter. START+B: Settings (only
+  here).
 - **An article**: A opens a section, L opens the one you read last, B goes
   back (to the previous article after a link, else to the search). START
-  bookmarks it, SELECT opens Settings (also while reading).
+  bookmarks it.
 - **Settings**: Fact file (choose another one, for example another
-  language's Wikipedia), Bookmarks (A opens one, START deletes it after
-  asking), Random article, About.
-- **Reading**: Up / Down scroll, Left / Right a page. R picks the next link
-  on the screen, A follows it. L or B close the reader; L on the sections
-  opens it again at the same place.
+  language's Wikipedia), Bookmarks (A opens one, A held + Up / Down moves
+  it, START deletes it after asking), Random article, About.
+- **Reading**: Up / Down scroll, Left / Right a page. R picks the first
+  link on the screen, then the next; L the last, then the one before; A
+  follows it. SELECT goes to the Summary. B closes the reader; L on the
+  sections opens it again at the same place.
 
 ## Making an edition
 
