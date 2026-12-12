@@ -78,6 +78,29 @@ int wiki_editions(char names[][20], unsigned max) {
 
 static uint32_t u32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 
+static void label_of(const uint8_t *h, char *out, unsigned max) {
+  unsigned n = u32(h + 60) >= 2 ? h[64] : 0;
+  if (n > 47) n = 47;
+  if (n >= max) n = max - 1;
+  if (n) { memcpy(out, h + 65, n); out[n] = 0; }
+  else { strncpy(out, wiki.name, max - 1); out[max - 1] = 0; }
+}
+
+void wiki_label(const char *name, char *out, unsigned max) {
+  char path[64];
+  static uint8_t h[128] __attribute__((aligned(4)));
+  struct wiki_info keep = wiki;
+  strncpy(wiki.name, name, sizeof wiki.name - 1);
+  wiki.name[sizeof wiki.name - 1] = 0;
+  FIL f;
+  UINT got = 0;
+  int ok = f_open(&f, path_of(path, ".inf"), FA_READ) == FR_OK;
+  if (ok) { ok = f_read(&f, h, sizeof h, &got) == FR_OK && got == sizeof h && !memcmp(h, "GBAWIKI1", 8); f_close(&f); }
+  if (ok) label_of(h, out, max);
+  else { strncpy(out, name, max - 1); out[max - 1] = 0; }
+  wiki = keep;
+}
+
 int wiki_open(const char *name) {
   char path[64];
   uint8_t h[SECTOR] __attribute__((aligned(4)));
@@ -89,6 +112,8 @@ int wiki_open(const char *name) {
   wiki.articles = u32(h + 8); wiki.entries = u32(h + 12); wiki.sectors = u32(h + 16);
   wiki.blocks = u32(h + 20); wiki.parts = u32(h + 24); wiki.block_size = u32(h + 28);
   wiki.dict_len = u32(h + 32); wiki.intro = u32(h + 36);
+  wiki.fold = u32(h + 60);
+  label_of(h, wiki.label, sizeof wiki.label);
   if (wiki.block_size != BLOCK || wiki.dict_len > BLOCK || !wiki.sectors || !wiki.blocks) return WE_BAD_INF;
   if (wiki.dict_len && !sread(inf, SECTOR, ibuf + BLOCK - wiki.dict_len, wiki.dict_len)) return WE_READ;
   f_close(&inf->f);
@@ -128,8 +153,26 @@ static char *put_utf8(char *o, char *end, uint32_t c) {
   return o;
 }
 
+/* a letter or digit (tools/build_wiki.py keep()) */
+static int keep(uint32_t c) {
+  if (c < 0x80) return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+  return !(c <= 0xBF || c == 0xD7 || c == 0xF7 || (c >= 0x2000 && c <= 0x2BFF) || (c >= 0x2E00 && c <= 0x2E7F) ||
+           (c >= 0x3000 && c <= 0x303F) || (c >= 0xFE30 && c <= 0xFE4F) || (c >= 0xFF00 && c <= 0xFF0F) ||
+           (c >= 0xFF1A && c <= 0xFF20) || (c >= 0xFF3B && c <= 0xFF40) || (c >= 0xFF5B && c <= 0xFF65));
+}
+
 void wiki_fold(const char *s, char *out, unsigned max) {
   char *o = out, *end = out + max - 1;
+  if (wiki.fold >= 2) {                      /* letters and digits only */
+    const char *t = s;
+    while (*t) {
+      uint32_t c = fold_cp(utf8_next(&t));
+      if (c == 0x7373) { o = put_utf8(o, end, 's'); o = put_utf8(o, end, 's'); }
+      else if (c && keep(c)) o = put_utf8(o, end, c);
+    }
+    *o = 0;
+    if (o != out) return;                    /* (symbols only: as fold 1) */
+  }
   int space = 0;
   while (*s) {
     uint32_t c = fold_cp(utf8_next(&s));
@@ -174,9 +217,29 @@ static int parse(unsigned i, struct entry *e, unsigned *next) {
 /* key of e compared with the folded text q (bytes; ASCII lower case of the title when no key is stored) */
 static int key_cmp(const struct entry *e, const char *q) {
   const uint8_t *k = e->key ? e->key : e->title;
+  unsigned kl = e->klen;
+  static uint8_t imp[256];
+  if (!e->key && wiki.fold >= 2) {           /* (build_wiki.py implicit_key(): letters and digits of the title) */
+    unsigned n = 0;
+    for (unsigned i = 0; i < e->tlen; i++) {
+      unsigned c = e->title[i];
+      if (c >= 'A' && c <= 'Z') c += 32;
+      if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) imp[n++] = (uint8_t)c;
+    }
+    if (!n) {                                /* symbols only: lower case, single spaces */
+      int sp = 0;
+      for (unsigned i = 0; i < e->tlen; i++) {
+        unsigned c = e->title[i];
+        if (c == ' ' || (c >= 9 && c <= 13)) { sp = n != 0; continue; }
+        if (sp) { imp[n++] = ' '; sp = 0; }
+        imp[n++] = (uint8_t)(c >= 'A' && c <= 'Z' ? c + 32 : c);
+      }
+    }
+    k = imp; kl = n;
+  }
   for (unsigned i = 0;; i++) {
-    unsigned a = i < e->klen ? k[i] : 0x100u, b = (uint8_t)q[i];
-    if (a != 0x100u && !e->key && a >= 'A' && a <= 'Z') a += 32;
+    unsigned a = i < kl ? k[i] : 0x100u, b = (uint8_t)q[i];
+    if (a != 0x100u && !e->key && wiki.fold < 2 && a >= 'A' && a <= 'Z') a += 32;
     if (a == 0x100u) return b ? -1 : 0;
     if (!b) return 1;
     if (a != b) return (int)a - (int)b;

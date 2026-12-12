@@ -65,17 +65,18 @@ class Ctx:
         self.wiki = read_wiki.Wiki(edition, name)
         self.imgs = {}
 
-    def card(self, fs='exfat'):
-        if fs not in self.imgs:
-            img = self.work / f'card-{fs}.img'
-            if not img.exists():
-                common.make_card(img, self.work, editions=[(self.edition, self.name)], fs=fs)
-            self.imgs[fs] = img
-        return self.imgs[fs]
+    def card(self, fs='exfat', second=None):
+        k = (fs, second)
+        if k not in self.imgs:
+            img = self.work / f'card-{fs}{"-2" if second else ""}.img'
+            eds = [(self.edition, self.name)] + ([second] if second else [])
+            common.make_card(img, self.work, editions=eds, fs=fs)
+            self.imgs[k] = img
+        return self.imgs[k]
 
-    def run(self, k, model='supercard', fs='exfat', shots=None, burst=0, max_frames=30000):
+    def run(self, k, model='supercard', fs='exfat', shots=None, burst=0, max_frames=30000, img=None):
         env = {'BURST': str(burst)} if burst else None
-        return common.run_app(self.runners, model, self.rom, self.card(fs), k, stop='events', extra_env=env,
+        return common.run_app(self.runners, model, self.rom, img or self.card(fs), k, stop='events', extra_env=env,
                               max_frames=max_frames, shots=shots)
 
     def aid(self, title):
@@ -220,14 +221,91 @@ def t_models(c):
     boot(c, 'supercard', 'fat32')
 
 
-def t_random(c):
-    d = c.run(keys('+60:START+SELECT', f'w{SCR["MENU"]}:', '+20:A', '+80:'))
-    check('menu: Random article opens an article', d['randoms'] == 1 and d['screen'] in (SCR['ARTICLE'], SCR['READER']),
-          f"randoms {d['randoms']} screen {d['screen']}")
+SETTINGS = SCR['MENU']
 
 
-TESTS = dict(boot=lambda c: boot(c), search=t_search, reader=t_reader, links=t_links, display=t_display,
-             random=t_random, models=t_models)
+def t_settings(c):
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+8:DOWN', '+10:A', '+80:'))
+    check('START+B on the search: Settings; Random article opens an article',
+          d['randoms'] == 1 and d['screen'] in (SCR['ARTICLE'], SCR['READER']), f"randoms {d['randoms']} screen {d['screen']}")
+    d = c.run(keys('+60:', open_article('abba'), '+20:SELECT', f'w{SETTINGS}:', '+20:B', f'w{SCR["ARTICLE"]}:', '+20:'))
+    check('SELECT on the sections: Settings, B back to them', d['screen'] == SCR['ARTICLE'] and d['article'] == c.aid('ABBA'),
+          f"screen {d['screen']}")
+    k = keys('+60:', open_article('abba'), '+10:A', f'w{SCR["READER"]}:', '+20:DOWN', '+8:DOWN', '+8:DOWN')
+    d1 = c.run(keys(k, '+20:'))
+    d2 = c.run(keys(k, '+20:SELECT', f'w{SETTINGS}:', '+20:B', f'w{SCR["READER"]}:', '+20:'))
+    check('SELECT while reading: Settings, B back at the same line', d2['screen'] == SCR['READER'] and d2['line_top'] == d1['line_top'],
+          f"screen {d2['screen']} top {d2['line_top']}/{d1['line_top']}")
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+8:DOWN', '+8:DOWN', '+10:A', f'w{SCR["ABOUT"]}:', '+20:'))
+    check('Settings > About', d['screen'] == SCR['ABOUT'], f"screen {d['screen']}")
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:A', '+30:'))
+    check('one fact file: Fact file says so', d['screen'] == SCR['MESSAGE'] and d['editions_switched'] == 0, f"screen {d['screen']}")
+
+
+def t_editions(c, second):
+    sw = read_wiki.Wiki(*second)
+    img = c.card(second=second)
+    d = c.run('+60:', img=img)
+    check('two fact files: asked which one at the first start', d['screen'] == SCR['EDITION'], f"screen {d['screen']}")
+    names = sorted([c.name, second[1]])
+    pick = names.index(second[1])
+    d = c.run(keys('+60:', *(['+8:DOWN'] * pick), '+10:A', f'w{SCR["SEARCH"]}:', '+30:'), img=img)
+    check(f'the chosen one ({sw.label}) opens', d['screen'] == SCR['SEARCH'] and d['articles'] == sw.articles, f"articles {d['articles']}")
+    d = c.run('+90:', img=img)
+    check('next start: the chosen one again, without asking (GBAWIKI.SYS)', d['screen'] == SCR['SEARCH'] and d['articles'] == sw.articles,
+          f"screen {d['screen']} articles {d['articles']}")
+    other = 1 - pick
+    d = c.run(keys('+90:START+B', f'w{SETTINGS}:', '+20:A', f'w{SCR["EDITION"]}:', '+20:' + ('DOWN' if other > pick else 'UP'), '+10:A',
+                   f'w{SCR["SEARCH"]}:', '+30:'), img=img)
+    check('Settings > Fact file switches to the other one', d['articles'] == c.wiki.articles and d['editions_switched'] == 1,
+          f"articles {d['articles']} switched {d['editions_switched']}")
+    d = c.run('+90:', img=img)
+    check('and it is kept for the next start', d['articles'] == c.wiki.articles, f"articles {d['articles']}")
+
+
+def t_results_cursor(c):
+    d = c.run(keys('+60:', type_keys('a'), *(['+6:START+DOWN'] * 20), '+20:'))
+    check('20 x START+Down in the results: the cursor stays on the screen (7 rows)',
+          d['sel'] == 20 and 0 <= d['sel'] - d['top'] < 7, f"sel {d['sel']} top {d['top']}")
+
+
+def t_bookmarks(c):
+    img = c.card(fs='exfat', second=None)
+    ab = c.aid('ABBA')
+    # START in the reader and on the sections bookmarks the article (once); a second START says "already"
+    c.run(keys('+60:', open_article('abba'), '+10:A', f'w{SCR["READER"]}:', '+20:START', f'w{SCR["MESSAGE"]}:', '+20:A',
+               f'w{SCR["READER"]}:', '+20:B', f'w{SCR["ARTICLE"]}:', '+20:START', f'w{SCR["MESSAGE"]}:', '+20:A', '+30:'), img=img)
+    bm = common.card_read(img, f'/gbawiki/{c.name}.bmk', c.work)
+    check('START bookmarks the article (once; the second START: already bookmarked)', bm == b'ABBA\n', repr(bm))
+    t = pick_article(c)[0]
+    c.run(keys('+60:', open_article(t), '+20:START', f'w{SCR["MESSAGE"]}:', '+20:A', '+30:'), img=img)
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+10:A', f'w{SCR["BOOKMARKS"]}:', '+30:'), img=img)
+    check('Settings > Bookmarks lists them (2)', d['screen'] == SCR['BOOKMARKS'] and d['count'] == 2 and d['bookmarks'] == 2,
+          f"screen {d['screen']} count {d['count']}")
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+10:A', f'w{SCR["BOOKMARKS"]}:', '+20:A', '+60:'), img=img)
+    check('A on a bookmark opens the article', d['screen'] == SCR['ARTICLE'] and d['article'] == ab, f"screen {d['screen']} article {d['article']}")
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+10:A', f'w{SCR["BOOKMARKS"]}:', '+20:START', f'w{SCR["CONFIRM"]}:',
+                   '+20:A', f'w{SCR["BOOKMARKS"]}:', '+30:'), img=img)
+    check('START on a bookmark asks; No keeps it', d['count'] == 2 and d['bookmarks_deleted'] == 0, f"count {d['count']}")
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+10:A', f'w{SCR["BOOKMARKS"]}:', '+20:START', f'w{SCR["CONFIRM"]}:',
+                   '+20:DOWN', '+10:A', f'w{SCR["BOOKMARKS"]}:', '+30:'), img=img)
+    bm = common.card_read(img, f'/gbawiki/{c.name}.bmk', c.work)
+    check('Yes deletes it (saved on the card)', d['count'] == 1 and bm == (t + '\n').encode(), f"count {d['count']} file {bm!r}")
+    common.make_card(img, c.work, editions=[(c.edition, c.name)])      # (a clean card for the other tests)
+
+
+def t_fold(c):
+    for typed, want in (('afc wimbledon', 'A.F.C. Wimbledon'), ('afcwimbledon', 'A.F.C. Wimbledon'), ('zurich', 'Zürich'),
+                        ('abba', 'ABBA')):
+        if c.aid(want) is None:
+            continue
+        d = c.run(keys('+60:', open_article(typed), '+20:'))
+        check(f'typing "{typed}" finds {want} (accents, spaces, dots do not matter)', d['article'] == c.aid(want),
+              f"article {d['article']} want {c.aid(want)}")
+
+
+TESTS = dict(boot=lambda c: boot(c), search=t_search, cursor=t_results_cursor, fold=t_fold, reader=t_reader, links=t_links, display=t_display,
+             settings=t_settings, bookmarks=t_bookmarks, models=t_models)
 
 
 def main():
@@ -236,11 +314,14 @@ def main():
     ap.add_argument('--name', default='simplewiki')
     ap.add_argument('--work', default='/tmp/gbawiki-test')
     ap.add_argument('--only', default='')
+    ap.add_argument('--second', default='', help='DIR:NAME of a second edition (the fact file choice)')
     a = ap.parse_args()
     c = Ctx(a.work, a.edition, a.name)
     for n, f in TESTS.items():
         if not a.only or n in a.only.split(','):
             f(c)
+    if a.second and (not a.only or 'editions' in a.only.split(',')):
+        t_editions(c, tuple(a.second.rsplit(':', 1)))
     bad = [n for n, ok in RESULTS if not ok]
     print(f'{len(RESULTS) - len(bad)}/{len(RESULTS)} passed')
     sys.exit(1 if bad else 0)

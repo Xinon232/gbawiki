@@ -28,6 +28,8 @@ name, for example `enwiki` or `simplewiki`.
 | 32 | 4 | dictionary length (0 = none) |
 | 36 | 4 | 1 = Intro edition (Summary and Facts only) |
 | 40 | 1+16 | edition name |
+| 60 | 4 | search keys: 2 = letters and digits only (`build_wiki.py fold()`), 0 = 1.0's (spaces kept) |
+| 64 | 1+47 | label gbawiki shows ("Simple English Wikipedia"); fold 2 only |
 | 512 | dictionary length | the shared deflate dictionary |
 
 ## The text stream and its blocks
@@ -97,3 +99,17 @@ u8   title length, title (UTF-8)
 Search: binary search over the sectors by each sector's first key (about
 log2(sectors) reads of 512 bytes), then read on from the first entry whose
 key is at least the typed text. The typed text is folded the same way.
+
+## Search keys (fold 2)
+
+A title's key: Unicode NFKD, combining marks dropped, case-folded, then only
+letters and digits kept ("A.F.C. Wimbledon" -> `afcwimbledon`, "Zürich" ->
+`zurich`); a title of symbols only keeps the 1.0 key (lower case, single
+spaces). An ASCII title stores no key when its key is its letters and digits
+in lower case. The GBA folds what is typed the same way, so accents, spaces
+and punctuation do not matter when searching.
+
+## Files gbawiki writes
+
+- `/gbawiki/GBAWIKI.SYS`: the name of the fact file chosen last.
+- `/gbawiki/NAME.bmk`: the bookmarks of fact file NAME, one title a line (UTF-8).

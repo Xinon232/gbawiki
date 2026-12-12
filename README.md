@@ -5,7 +5,9 @@ with GBAWriter's keys, pick a section of an article (Summary and Facts come
 first), read it, follow links. Runs on SuperCard SD, EZ-Flash Omega and
 EverDrive GBA (gbaSD).
 
-- `roms/gbawiki.gba`: the app (1.0)
+- `roms/gbawiki.gba`: the app (1.1)
+- `tools/builder_app.py`: the builder program (Windows, Linux): tick the Wikipedias you want, it downloads
+  and builds their fact files (`tools/package_builder.py` packages it)
 - `tools/build_wiki.py`: a Wikipedia dump (`*-pages-articles.xml.bz2`) ->
   an edition (the card files)
 - `tools/read_wiki.py`: reads an edition back the way the GBA does
@@ -16,16 +18,21 @@ EverDrive GBA (gbaSD).
 
 Copy an edition's files (`NAME.inf`, `NAME.idx`, `NAME.art`, `NAME.blk`,
 `NAME-000.dat` ...) into a folder `/gbawiki`. With several editions there,
-gbawiki asks which one to open.
+gbawiki asks which one to open at the first start; Settings > Fact file
+changes it later.
 
 ## Keys
 
 - **Search**: hold a D-pad direction (with L: the second set) and tap B / A
   / R for its letters; A alone: space, B alone: delete. START+Up / Down
-  choose a result, START+L / R move a page, START opens it. START+SELECT:
-  the menu (Random article, About).
+  choose a result, START+L / R move a page, START opens it. Accents, spaces
+  and punctuation do not matter. START+B: Settings.
 - **An article**: A opens a section, L opens the one you read last, B goes
-  back (to the previous article after a link, else to the search).
+  back (to the previous article after a link, else to the search). START
+  bookmarks it, SELECT opens Settings (also while reading).
+- **Settings**: Fact file (choose another one, for example another
+  language's Wikipedia), Bookmarks (A opens one, START deletes it after
+  asking), Random article, About.
 - **Reading**: Up / Down scroll, Left / Right a page. R picks the next link
   on the screen, A follows it. L or B close the reader; L on the sections
   opens it again at the same place.

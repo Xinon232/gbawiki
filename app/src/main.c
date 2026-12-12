@@ -18,7 +18,7 @@
 #include "wiki.h"
 #include "writer_glue.h"
 
-#define VERSION "1.0"
+#define VERSION "1.1"
 #define C_LINK RGB15(0, 6, 20)        /* link text */
 #define C_ULINE RGB15(16, 22, 31)     /* its underline */
 #define C_LABEL RGB15(12, 12, 12)     /* Facts labels */
@@ -396,7 +396,85 @@ static void busy(const char *what) {
   scr_present();
 }
 
-enum { GO_SEARCH, GO_ARTICLE, GO_READER };
+/* ---- bookmarks: /gbawiki/NAME.bmk, one title a line ---- */
+#define BM_MAX 64
+#define BM_LEN 128
+static char bms[BM_MAX][BM_LEN];
+static unsigned nbms;
+
+static char *bm_path(char *o) {
+  o = fmt_s(o, "/gbawiki/");
+  o = fmt_s(o, wiki.name);
+  fmt_s(o, ".bmk");
+  return o;
+}
+
+static void bm_load(void) {
+  char path[48];
+  bm_path(path);
+  nbms = 0;
+  FIL f;
+  if (f_open(&f, path, FA_READ) != FR_OK) return;
+  static char buf[512];
+  unsigned len = 0;
+  UINT got;
+  for (;;) {
+    if (f_read(&f, buf + len, sizeof buf - len, &got) != FR_OK) break;
+    len += got;
+    unsigned s = 0;
+    for (unsigned i = 0; i < len; i++)
+      if (buf[i] == '\n') {
+        unsigned n = i - s;
+        if (n && buf[i - 1] == '\r') n--;
+        if (n && n < BM_LEN && nbms < BM_MAX) { memcpy(bms[nbms], buf + s, n); bms[nbms][n] = 0; nbms++; }
+        s = i + 1;
+      }
+    memmove(buf, buf + s, len - s);
+    len -= s;
+    if (!got || len == sizeof buf) break;
+  }
+  f_close(&f);
+  STATS->bookmarks = nbms;
+}
+
+static int bm_save(void) {
+  char path[48];
+  bm_path(path);
+  FIL f;
+  UINT w;
+  if (f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return 0;
+  int ok = 1;
+  for (unsigned i = 0; i < nbms && ok; i++)
+    ok = f_write(&f, bms[i], (UINT)strlen(bms[i]), &w) == FR_OK && f_write(&f, "\n", 1, &w) == FR_OK;
+  ok = f_close(&f) == FR_OK && ok;
+  STATS->bookmarks = nbms;
+  return ok;
+}
+
+static void bookmark_current(void) {
+  static char m[400];
+  for (unsigned i = 0; i < nbms; i++)
+    if (!strcmp(bms[i], art_title)) {
+      char *o = fmt_s(m, "Already bookmarked:\n");
+      o = fmt_s(o, art_title);
+      fmt_s(o, "\n\nA: OK");
+      message("Bookmarks", m);
+      return;
+    }
+  if (nbms >= BM_MAX) { message("Bookmarks", "64 bookmarks are the most.\nDelete one first (Settings >\nBookmarks, START on it).\n\nA: OK"); return; }
+  if (strlen(art_title) >= BM_LEN) { message("Bookmarks", "This title is too long\nto bookmark.\n\nA: OK"); return; }
+  strcpy(bms[nbms++], art_title);
+  if (!bm_save()) { nbms--; message("Bookmarks", "The bookmark could not be\nsaved on the SD card.\n\nA: OK"); return; }
+  STATS->bookmarked++;
+  char *o = fmt_s(m, "Bookmarked:\n");
+  o = fmt_s(o, art_title);
+  fmt_s(o, "\n\nSettings > Bookmarks lists\nthem.\n\nA: OK");
+  message("Bookmarks", m);
+}
+
+enum { GO_SEARCH, GO_ARTICLE, GO_READER, GO_NEWART, GO_NEWED };
+static int settings(void);
+enum { SET_NONE, SET_ARTICLE, SET_EDITION };
 static int reader(void);
 
 static void sec_row(const struct list *l, unsigned i, struct row *o) {
@@ -412,10 +490,15 @@ static void sec_row(const struct list *l, unsigned i, struct row *o) {
 /* The article's sections; returns GO_SEARCH or GO_READER (a section open). */
 static int article(int sel) {
   struct list l = {.title = art_title, .count = nsecs, .sel = sel < 0 ? 0 : (unsigned)sel,
-                   .exits = KEY_A | KEY_B | KEY_L, .screen = SCR_ARTICLE, .row = sec_row,
+                   .exits = KEY_A | KEY_B | KEY_L | KEY_SELECT | KEY_START, .screen = SCR_ARTICLE, .row = sec_row,
                    .empty = "This article has no text."};
   STATS->article = cur_art;
   unsigned k = list_run(&l);
+  if (k == KEY_START) { bookmark_current(); return GO_ARTICLE; }
+  if (k == KEY_SELECT) {
+    int r = settings();
+    return r == SET_ARTICLE ? GO_NEWART : r == SET_EDITION ? GO_NEWED : GO_ARTICLE;
+  }
   if (k == KEY_L) {
     if (last_sec < 0) return GO_ARTICLE;
     STATS->reopened++;
@@ -493,12 +576,22 @@ static int reader(void) {
       last_sec = cur_sec;
       return GO_ARTICLE;
     }
+    if (p & KEY_START) { bookmark_current(); input_reset(); draw_reader(); }
+    if (p & KEY_SELECT) {
+      sec_top[cur_sec] = (uint16_t)top;
+      last_sec = cur_sec;
+      int r = settings();
+      if (r == SET_ARTICLE) return GO_NEWART;
+      if (r == SET_EDITION) return GO_NEWED;
+      input_reset();
+      draw_reader();
+    }
   }
 }
 
 /* ---- search ---- */
 #define RESULTS 64
-#define RES_ROWS 8
+#define RES_ROWS 7                         /* (rows that fit under the typed line: 34 + 7 * 16 = 146) */
 static struct wiki_hit res[RESULTS];
 static unsigned nres, res_sel, res_top;
 static wiki_pos res_next;
@@ -509,6 +602,7 @@ static void do_search(const char *typed) {
   static char q[192];
   uint32_t t0 = cycles();
   wiki_fold(typed, q, sizeof q);
+  if (!q[0] && wiki.fold >= 2) strcpy(q, "0");   /* (nothing typed: from the first digit on, not the symbols) */
   wiki_pos p;
   nres = 0;
   res_sel = res_top = 0;
@@ -588,11 +682,12 @@ static void draw_search(void) {
   }
   STATS->screen = SCR_SEARCH;
   STATS->sel = res_sel;
+  STATS->top = res_top;
   STATS->count = nres;
   STATS->typed_len = (uint32_t)strlen(t);
 }
 
-static int menu(void);
+static void new_edition(void);
 
 /* Returns GO_ARTICLE when an article was opened. */
 static int search(void) {
@@ -626,8 +721,10 @@ static int search(void) {
       message("gbawiki", "The article could not be read.\n\nA: OK");
       redraw = 1;
     }
-    if (f & WRITER_START_SELECT) {
-      if (menu() == GO_ARTICLE) return GO_ARTICLE;
+    if (f & (WRITER_START_B | WRITER_START_SELECT)) {
+      int r = settings();
+      if (r == SET_ARTICLE) return GO_ARTICLE;
+      if (r == SET_EDITION) new_edition();
       input_reset();
       redraw = 1;
     }
@@ -636,32 +733,152 @@ static int search(void) {
   }
 }
 
-/* ---- the menu (START+SELECT) ---- */
+/* ---- settings (START+B on the search, SELECT in an article) ---- */
 static const char *const about_titles[] = {"About gbawiki", "Searching", "Reading"};
 static const char *const about_lines[][9] = {
   {"gbawiki " VERSION " by halimj", "Wikipedia from the SD card.", "", "Text: Wikipedia (CC BY-SA 4.0).",
    "Typing: GBAWriter's (GPL-3.0).", "SD: gbaSD. Inflate: miniz (MIT).", "Font: SuperFW (Latin, Greek,", "Cyrillic).", "Left / Right: more"},
-  {"#Typing (as gbawriter)", "Hold a D-pad direction, tap", "B / A / R for its letters;", "L: more letters. A alone:", "space, B alone: delete.", "#Results", "START+Up/Down: choose,", "START+L/R: a page, START:", "open, START+SELECT: menu"},
-  {"#An article", "A: open a section, L: open the", "one you read last, B: back", "#Reading", "Up / Down: scroll, Left /", "Right: a page; L or B: the", "sections (L opens it again);", "R: next link, A: follow it,", "B (sections): back"},
+  {"#Typing (as gbawriter)", "Hold a D-pad direction, tap", "B / A / R for its letters;", "L: more letters. A alone:", "space, B alone: delete.", "#Results", "START+Up/Down: choose,", "START+L/R: a page, START:", "open, START+B: settings"},
+  {"#An article", "A: open a section, L: the one", "read last, B: back, START:", "bookmark, SELECT: settings", "#Reading", "Up/Down: scroll, Left/Right:", "a page; L or B: the sections", "(L opens it again); R: next", "link, A: follow it"},
 };
 
-static int menu(void) {
-  static const char *const opts[] = {"Random article", "About"};
-  int c = ui_choose("gbawiki", opts, 2, 0, SCR_GW_MENU);
-  if (c == 0) {
-    static uint32_t seed = 0x9E3779B9u;
-    seed ^= vblank_count * 2654435761u ^ cycles();
-    seed = seed * 1664525u + 1013904223u;
-    if (!wiki.articles) return GO_SEARCH;
-    uint32_t a = (uint32_t)(((uint64_t)seed * wiki.articles) >> 32);
-    busy("Opening...");
-    nhist = 0;
-    STATS->randoms++;
-    if (open_article(a)) return GO_ARTICLE;
-  } else if (c == 1) {
-    ui_pages(about_titles, about_lines, 3, SCR_GW_ABOUT);
+static char ed_names[WIKI_MAX_EDITIONS][20];
+static char ed_labels[WIKI_MAX_EDITIONS][48];
+static int n_eds;
+
+#define SYS_PATH "/gbawiki/GBAWIKI.SYS"
+static void save_edition(const char *name) {
+  FIL f;
+  UINT w;
+  if (f_open(&f, SYS_PATH, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
+  f_write(&f, name, (UINT)strlen(name) + 1, &w);
+  f_close(&f);
+}
+
+static int saved_edition(char *out) {     /* the edition chosen last (GBAWIKI.SYS), 1 when there is one */
+  FIL f;
+  UINT got = 0;
+  if (f_open(&f, SYS_PATH, FA_READ) != FR_OK) return 0;
+  int ok = f_read(&f, out, 19, &got) == FR_OK && got > 0;
+  f_close(&f);
+  out[ok ? (got < 19 ? got : 19) : 0] = 0;
+  return ok && out[0];
+}
+
+/* opens edition i (fatal when it cannot be read: its files are missing) */
+static void open_edition(int i) {
+  ui_message("gbawiki", "Opening the fact file...");
+  int r = wiki_open(ed_names[i]);
+  STATS->wiki_ok = (uint32_t)r;
+  if (r == WE_OK) bm_load();
+  if (r != WE_OK) {
+    static char m[200];
+    char *o = fmt_s(m, "The fact file ");
+    o = fmt_s(o, ed_names[i]);
+    o = fmt_s(o, "\ncould not be opened (");
+    o = fmt_u(o, (uint32_t)r);
+    fmt_s(o, ").\n\nAre all its files there?");
+    for (;;) message("gbawiki", m);
   }
-  return GO_SEARCH;
+}
+
+static int cur_edition(void) {
+  for (int i = 0; i < n_eds; i++) if (!strcmp(ed_names[i], wiki.name)) return i;
+  return 0;
+}
+
+/* Choose a fact file; returns 1 when another one was opened. */
+static int choose_fact_file(void) {
+  static const char *opts[WIKI_MAX_EDITIONS];
+  for (int i = 0; i < n_eds; i++) opts[i] = ed_labels[i];
+  int now = cur_edition();
+  int pick = ui_choose("Fact file", opts, (unsigned)n_eds, (unsigned)now, SCR_EDITION);
+  if (pick < 0 || pick == now) return 0;
+  open_edition(pick);
+  save_edition(ed_names[pick]);
+  STATS->editions_switched++;
+  return 1;
+}
+
+static void settings_row(const struct list *l, unsigned i, struct row *o) {
+  (void)l;
+  if (i == 0) {
+    fmt_s(o->text, "Fact file");
+    unsigned n = 0;
+    const char *t = wiki.label;
+    while (t[n] && n < 24) n++;
+    while (n && (t[n] & 0xC0) == 0x80) n--;
+    memcpy(o->right, t, n);
+    o->right[n] = 0;
+    if (t[n]) fmt_s(o->right + n, "...");
+  } else if (i == 1) {
+    fmt_s(o->text, "Bookmarks");
+    fmt_u(o->right, nbms);
+  } else fmt_s(o->text, i == 2 ? "Random article" : "About");
+}
+
+static void bm_row(const struct list *l, unsigned i, struct row *o) {
+  (void)l;
+  fmt_s(o->text, bms[i]);
+}
+
+/* the bookmarks: A opens one (1), START deletes one (asks first), B back (0) */
+static int bookmarks(void) {
+  struct list l = {.title = "Bookmarks", .count = nbms, .exits = KEY_A | KEY_B | KEY_START, .screen = SCR_BOOKMARKS,
+                   .row = bm_row, .empty = "No bookmarks yet.\n\nSTART in an article\nbookmarks it."};
+  for (;;) {
+    l.count = nbms;
+    if (l.sel >= nbms && nbms) l.sel = nbms - 1;
+    unsigned k = list_run(&l);
+    if (k == KEY_B || !nbms) return 0;
+    if (k == KEY_START) {
+      static const char *const yn[] = {"No", "Yes"};
+      static char t[40];
+      fmt_s(t, "Delete bookmark?");
+      if (ui_choose(t, yn, 2, 0, SCR_CONFIRM) == 1) {
+        memmove(bms[l.sel], bms[l.sel + 1], (size_t)(nbms - l.sel - 1) * BM_LEN);
+        nbms--;
+        if (!bm_save()) message("Bookmarks", "The bookmarks could not be\nsaved on the SD card.\n\nA: OK");
+        STATS->bookmarks_deleted++;
+      }
+      continue;
+    }
+    uint32_t a;
+    busy("Opening...");
+    if (!wiki_find(bms[l.sel], &a) || !open_article(a)) {
+      message("Bookmarks", "This article is not in\nthis fact file any more.\n\nA: OK");
+      continue;
+    }
+    nhist = 0;
+    return 1;
+  }
+}
+
+/* Settings: SET_ARTICLE (a random article is open), SET_EDITION (another fact file), SET_NONE. */
+static int settings(void) {
+  struct list l = {.title = "Settings", .count = 4, .exits = KEY_A | KEY_B, .screen = SCR_GW_MENU, .row = settings_row};
+  for (;;) {
+    if (list_run(&l) != KEY_A) return SET_NONE;
+    if (l.sel == 0) {
+      if (n_eds < 2) message("Fact file", "Only one fact file is in\n/gbawiki. Copy another one\n(for example another\nlanguage's Wikipedia) there\nto choose it here.\n\nA: OK");
+      else if (choose_fact_file()) return SET_EDITION;
+    } else if (l.sel == 1) {
+      if (bookmarks()) return SET_ARTICLE;
+    } else if (l.sel == 2) {
+      static uint32_t seed = 0x9E3779B9u;
+      seed ^= vblank_count * 2654435761u ^ cycles();
+      seed = seed * 1664525u + 1013904223u;
+      if (!wiki.articles) continue;
+      uint32_t a = (uint32_t)(((uint64_t)seed * wiki.articles) >> 32);
+      busy("Opening...");
+      nhist = 0;
+      STATS->randoms++;
+      if (open_article(a)) return SET_ARTICLE;
+      message("gbawiki", "The article could not be read.\n\nA: OK");
+    } else {
+      ui_pages(about_titles, about_lines, 3, SCR_GW_ABOUT);
+    }
+  }
 }
 
 /* ================= start ================= */
@@ -674,29 +891,35 @@ static void fatal(const char *t) {
 }
 
 static void choose_edition(void) {
-  static char names[WIKI_MAX_EDITIONS][20];
-  int n = wiki_editions(names, WIKI_MAX_EDITIONS);
-  if (n < 0)
-    fatal(n == -WE_NO_FOLDER ? "No folder gbawiki on the\nSD card.\n\nCopy an edition (the files\nNAME.inf, .idx, .art, .blk\nand NAME-000.dat) into\n/gbawiki." :
-                               "No edition in /gbawiki\n(a NAME.inf file and the\nfiles that go with it).");
-  int pick = 0;
-  if (n > 1) {
+  n_eds = wiki_editions(ed_names, WIKI_MAX_EDITIONS);
+  if (n_eds < 0)
+    fatal(n_eds == -WE_NO_FOLDER ? "No folder gbawiki on the\nSD card.\n\nCopy a fact file (the files\nNAME.inf, .idx, .art, .blk\nand NAME-000.dat) into\n/gbawiki." :
+                                   "No fact file in /gbawiki\n(a NAME.inf file and the\nfiles that go with it).");
+  for (int i = 0; i < n_eds; i++) wiki_label(ed_names[i], ed_labels[i], sizeof ed_labels[i]);
+  int pick = -1;
+  static char last[20];
+  if (saved_edition(last))
+    for (int i = 0; i < n_eds; i++) if (!strcmp(ed_names[i], last)) pick = i;
+  if (pick < 0 && n_eds == 1) pick = 0;
+  if (pick < 0) {
     static const char *opts[WIKI_MAX_EDITIONS];
-    for (int i = 0; i < n; i++) opts[i] = names[i];
-    do pick = ui_choose("Choose an edition", opts, (unsigned)n, 0, SCR_EDITION); while (pick < 0);
+    for (int i = 0; i < n_eds; i++) opts[i] = ed_labels[i];
+    do pick = ui_choose("Choose a fact file", opts, (unsigned)n_eds, 0, SCR_EDITION); while (pick < 0);
+    save_edition(ed_names[pick]);
   }
-  ui_message("gbawiki", "Opening the edition...");
-  int r = wiki_open(names[pick]);
-  STATS->wiki_ok = (uint32_t)r;
-  if (r != WE_OK) {
-    static char m[200];
-    char *o = fmt_s(m, "The edition ");
-    o = fmt_s(o, names[pick]);
-    o = fmt_s(o, "\ncould not be opened (");
-    o = fmt_u(o, (uint32_t)r);
-    fmt_s(o, ").\n\nAre all its files there?");
-    fatal(m);
-  }
+  open_edition(pick);
+}
+
+/* after another fact file was opened: nothing of the old one is kept */
+static void new_edition(void) {
+  nhist = 0;
+  cur_art = 0xFFFFFFFFu;
+  last_sec = -1;
+  searched = 0;
+  writer_begin("");
+  typed_shown[0] = 0;
+  do_search("");
+  searched = 1;
 }
 
 int main(void) {
@@ -732,6 +955,8 @@ int main(void) {
   s->state = ST_PICKER;
   int go = GO_SEARCH, sel = 0;
   for (;;) {
+    if (go == GO_NEWART) { go = GO_ARTICLE; sel = 0; continue; }
+    if (go == GO_NEWED) { new_edition(); go = GO_SEARCH; continue; }
     if (go == GO_SEARCH) {
       go = search();
       sel = 0;

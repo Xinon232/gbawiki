@@ -5,3 +5,4 @@ tests/bench/blob.bin
 tests/bench/runner
 __pycache__/
 app/build/
+builder-dist/
