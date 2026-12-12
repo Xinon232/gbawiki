@@ -29,3 +29,19 @@ jobs:
             builder-dist/gbawiki-builder-*.zip
             builder-dist/verification/*.json
           if-no-files-found: error
+  release:
+    needs: package
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: Attach the packages to the release builder-1.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view builder-1.0 >/dev/null 2>&1 || gh release create builder-1.0 --target "$GITHUB_SHA" --title "gbawiki builder 1.0" --notes "The gbawiki builder for Windows and Linux: makes fact files from Wikipedia."
+          gh release upload builder-1.0 dist/*/gbawiki-builder-*.zip --clobber
