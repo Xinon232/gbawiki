@@ -17,7 +17,11 @@ def main():
     out.mkdir(exist_ok=True)
     win = sys.platform == 'win32'
     sep = os.pathsep
-    subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--windowed', '--onedir',
+    extra = []
+    if sys.platform.startswith('linux'):     # (a standalone Python keeps Tcl/Tk outside the loader's search path)
+        for lib in list((Path(sys.base_prefix) / 'lib').glob('libtcl*.so')) + list((Path(sys.base_prefix) / 'lib').glob('libtk*.so')):
+            extra += ['--add-binary', f'{lib}{sep}.']
+    subprocess.run([sys.executable, '-m', 'PyInstaller', *extra, '--noconfirm', '--clean', '--windowed', '--onedir',
                     '--name', 'gbawiki-builder', '--distpath', str(out), '--workpath', str(out / 'work'),
                     '--specpath', str(out), '--paths', str(R / 'tools'), '--hidden-import', 'read_wiki',
                     '--add-data', f'{R / "tools" / "sample-pages.xml.bz2"}{sep}.',
