@@ -14,6 +14,7 @@ import json
 import multiprocessing as mp
 import os
 import shutil
+import ssl
 import sys
 import threading
 import time
@@ -51,11 +52,23 @@ def edition(code, name, intro, when=None):
     return fname, label[:47]
 
 
+def _tls():
+    """HTTPS trust: certifi's certificates when bundled (macOS Pythons do not use the system's), else the default."""
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+TLS = _tls()
+
+
 def head(code):
     """(size in bytes, date) of a Wikipedia's latest dump, or (0, None)."""
     try:
         r = urllib.request.urlopen(urllib.request.Request(DUMP.format(c=code), method='HEAD',
-                                                          headers={'User-Agent': 'gbawiki-builder'}), timeout=20)
+                                                          headers={'User-Agent': 'gbawiki-builder'}), timeout=20, context=TLS)
         when = r.headers.get('Last-Modified')
         return int(r.headers.get('Content-Length', 0)), parsedate_to_datetime(when) if when else None
     except Exception:
@@ -67,7 +80,7 @@ def download(url, dest, progress, stop):
     part = dest.with_name(dest.name + '.part')
     have = part.stat().st_size if part.exists() else 0
     req = urllib.request.Request(url, headers={'User-Agent': 'gbawiki-builder', **({'Range': f'bytes={have}-'} if have else {})})
-    with urllib.request.urlopen(req, timeout=60) as r:
+    with urllib.request.urlopen(req, timeout=60, context=TLS) as r:
         if have and r.status != 206:
             have = 0
         total = have + int(r.headers.get('Content-Length', 0))
@@ -313,7 +326,8 @@ def self_test(d):
             ok += 1
     hit = w.find(build_wiki.fold('April'), 1)
     rep = {'files': [f.name for f in files], 'articles': w.articles, 'readable': ok, 'label': w.label, 'fold': w.fold,
-           'find_april': bool(hit and hit[0][1] == 'April'), 'packaged': bool(getattr(sys, 'frozen', False))}
+           'find_april': bool(hit and hit[0][1] == 'April'), 'packaged': bool(getattr(sys, 'frozen', False)),
+           'tls_certificates': TLS.cert_store_stats().get('x509_ca', 0)}
     (d / 'self-test.json').write_text(json.dumps(rep, indent=1))
     print(json.dumps(rep))
     if not (w.articles > 100 and ok == w.articles and rep['find_april'] and w.fold == 2):
