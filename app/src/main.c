@@ -1,0 +1,766 @@
+/* Halim Jarrar, 2026. GPL-3.0-or-later.
+ * gbawiki: Wikipedia from the SD card. The search (typed only with
+ * gbawriter's typing system), an article's sections, the reader (L closes it
+ * and opens it again at the same place), links (R chooses one on the
+ * screen, A follows it, B goes back). Mode 4 with two pages (screen.h). */
+#include <string.h>
+#include "ff.h"
+#include "cart_io.h"
+#include "ezfo_driver.h"
+#include "font.h"
+#include "hw.h"
+#include "input.h"
+#include "irq.h"
+#include "screen.h"
+#include "stats.h"
+#include "text.h"
+#include "ui.h"
+#include "wiki.h"
+#include "writer_glue.h"
+
+#define VERSION "1.0"
+#define C_LINK RGB15(0, 6, 20)        /* link text */
+#define C_ULINE RGB15(16, 22, 31)     /* its underline */
+#define C_LABEL RGB15(12, 12, 12)     /* Facts labels */
+#define C_RULE RGB15(26, 26, 26)      /* Facts row lines */
+
+static FATFS fs;
+
+/* ================= the article ================= */
+enum { K_SUMMARY, K_FACTS, K_SECTION };
+#define MAX_SECS 255
+#define SEC_NAME 64
+struct secinfo { uint8_t kind, level; char name[SEC_NAME]; uint32_t start, len; };
+static struct secinfo secs[MAX_SECS];
+static unsigned nsecs;
+static uint16_t sec_top[MAX_SECS];       /* where each section was left (its first line on the screen) */
+static uint32_t cur_art = 0xFFFFFFFFu;
+static uint64_t rec_pos, links_pos;
+static unsigned nlinks;
+static char art_title[256];
+static int last_sec = -1;                /* the section L opens again */
+
+static int rd(uint64_t *p, void *d, uint32_t n) {
+  if (wiki_read(*p, d, n) != WE_OK) return 0;
+  *p += n;
+  return 1;
+}
+
+static int open_article(uint32_t a) {
+  uint32_t t0 = cycles();
+  uint64_t p;
+  uint8_t b[4];
+  if (!wiki_article_pos(a, &p)) return 0;
+  rec_pos = p;
+  if (!rd(&p, b, 1) || !rd(&p, art_title, b[0])) return 0;
+  art_title[b[0]] = 0;
+  if (!rd(&p, b, 2)) return 0;
+  nlinks = b[0] | b[1] << 8;
+  links_pos = p;
+  for (unsigned i = 0; i < nlinks; i++) {
+    if (!rd(&p, b, 1)) return 0;
+    p += b[0];
+  }
+  if (!rd(&p, b, 1)) return 0;
+  nsecs = b[0];
+  for (unsigned i = 0; i < nsecs; i++) {
+    uint8_t h[3], name[256], se[8];
+    if (!rd(&p, h, 3) || !rd(&p, name, h[2]) || !rd(&p, se, 8)) return 0;
+    struct secinfo *s = &secs[i];
+    s->kind = h[0];
+    s->level = h[1];
+    unsigned n = h[2] < SEC_NAME - 1 ? h[2] : SEC_NAME - 1;
+    while (n && n < h[2] && (name[n] & 0xC0) == 0x80) n--;
+    memcpy(s->name, name, n);
+    s->name[n] = 0;
+    s->start = se[0] | se[1] << 8 | se[2] << 16 | (uint32_t)se[3] << 24;
+    s->len = se[4] | se[5] << 8 | se[6] << 16 | (uint32_t)se[7] << 24;
+  }
+  cur_art = a;
+  last_sec = -1;
+  memset(sec_top, 0, sizeof sec_top);
+  STATS->article = a;
+  STATS->sections = nsecs;
+  STATS->opens++;
+  uint32_t t = cycles() - t0;
+  if (t > STATS->open_cycles_max) STATS->open_cycles_max = t;
+  return 1;
+}
+
+/* the title of link i of the open article */
+static int link_title(unsigned i, char *out) {
+  if (i >= nlinks) return 0;
+  uint64_t p = links_pos;          /* (just past the count) */
+  uint8_t b;
+  for (unsigned k = 0; k < i; k++) {
+    if (!rd(&p, &b, 1)) return 0;
+    p += b;
+  }
+  if (!rd(&p, &b, 1) || !rd(&p, out, b)) return 0;
+  out[b] = 0;
+  return 1;
+}
+
+/* ================= a section's text and its lines ================= */
+#define TEXT_MAX 49152u
+static uint8_t text[TEXT_MAX + 1];
+static uint32_t text_len;
+static int text_cut;
+
+struct piece { uint16_t off; uint8_t len, in; uint16_t link; };
+struct vline { struct piece a, b; uint8_t flags, ax; uint8_t bx, pad; };
+enum { VL_SEP = 1, VL_BULLET = 2, VL_GAP = 4, VL_LABEL = 8, VL_NOTE = 16 };
+#define MAX_LINES 2048u
+static struct vline lines[MAX_LINES];
+static unsigned nlines;
+static int cur_sec = -1;
+
+#define TEXT_X 4
+#define TEXT_X1 236
+#define LABEL_W 88
+#define VALUE_X 98
+
+static uint32_t cp_at(uint32_t *i) {          /* the code point at text[*i] */
+  const char *s = (const char *)text + *i;
+  const char *q = s;
+  uint32_t c = utf8_next(&q);
+  *i += (uint32_t)(q - s);
+  return c;
+}
+
+/* Wraps text[start, end) into pieces of at most `width` px. Link state goes
+ * in and out through *in / *link. Returns the pieces made. */
+static unsigned wrap(uint32_t start, uint32_t end, unsigned width, int *in, unsigned *link, struct piece *out, unsigned max) {
+  unsigned n = 0;
+  uint32_t pos = start;
+  while (pos < end && n < max) {
+    while (pos < end && text[pos] == ' ') pos++;
+    if (pos >= end) break;
+    uint32_t ls = pos, i = pos, brk = 0;
+    int lin = *in, bin = 0;
+    unsigned llink = *link, blink = 0, w = 0;
+    uint32_t stop = end;
+    while (i < end) {
+      uint8_t c = text[i];
+      if (c == 1) { if (i + 3 > end) { i = end; break; } *in = 1; *link = text[i + 1] | text[i + 2] << 8; i += 3; continue; }
+      if (c == 2) { *in = 0; i++; continue; }
+      if (c < 0x20) { i++; continue; }
+      uint32_t j = i, cp = cp_at(&j);
+      unsigned adv = txt_advance(cp);
+      if ((w + adv > width && i > ls) || j - ls > 250) {
+        if (brk > ls) { stop = brk; *in = bin; *link = blink; }
+        else stop = i;
+        break;
+      }
+      w += adv;
+      i = j;
+      if (cp == ' ') { brk = i; bin = *in; blink = *link; }
+    }
+    if (i >= end) stop = end;
+    out[n].off = (uint16_t)ls;
+    uint32_t l = stop - ls;
+    while (l && text[ls + l - 1] == ' ') l--;
+    out[n].len = (uint8_t)l;
+    out[n].in = (uint8_t)lin;
+    out[n].link = (uint16_t)llink;
+    n++;
+    pos = stop;
+  }
+  return n;
+}
+
+static struct vline *new_line(void) {
+  if (nlines >= MAX_LINES) return 0;
+  struct vline *v = &lines[nlines++];
+  memset(v, 0, sizeof *v);
+  return v;
+}
+
+static void layout_text(void) {
+  int in = 0;
+  unsigned link = 0;
+  static struct piece pc[256];
+  int prev_item = 0, first = 1;
+  for (uint32_t ps = 0; ps < text_len; ) {
+    uint32_t pe = ps;
+    while (pe < text_len && text[pe] != '\n') pe++;
+    uint32_t s = ps;
+    while (s < pe && text[s] == ' ') s++;
+    int item = s < pe && text[s] == 3;
+    if (item) s++;
+    if (s < pe) {
+      if (!first && !(item && prev_item)) { struct vline *g = new_line(); if (g) g->flags = VL_GAP; }
+      unsigned x = item ? TEXT_X + 12 : TEXT_X;
+      unsigned n = wrap(s, pe, TEXT_X1 - x, &in, &link, pc, 256);
+      for (unsigned k = 0; k < n; k++) {
+        struct vline *v = new_line();
+        if (!v) return;
+        v->a = pc[k];
+        v->ax = (uint8_t)x;
+        if (item && !k) v->flags |= VL_BULLET;
+      }
+      first = 0;
+      prev_item = item;
+    }
+    ps = pe + 1;
+  }
+}
+
+static void layout_facts(void) {
+  static struct piece lab[16], val[64];
+  int first = 1;
+  for (uint32_t ps = 0; ps < text_len; ) {
+    uint32_t pe = ps;
+    while (pe < text_len && text[pe] != '\n') pe++;
+    uint32_t sep = ps;
+    while (sep < pe && text[sep] != 0x1F) sep++;
+    int in = 0;
+    unsigned link = 0, nl = 0, nv = 0;
+    if (sep < pe) {
+      nl = wrap(ps, sep, LABEL_W, &in, &link, lab, 16);
+      for (uint32_t vs = sep + 1; vs <= pe && nv < 64; ) {
+        uint32_t ve = vs;
+        while (ve < pe && text[ve] != 0x1E) ve++;
+        in = 0;
+        nv += wrap(vs, ve, TEXT_X1 - VALUE_X, &in, &link, val + nv, 64 - nv);
+        vs = ve + 1;
+      }
+    } else {
+      nv = wrap(ps, pe, TEXT_X1 - TEXT_X, &in, &link, val, 64);
+    }
+    unsigned n = nl > nv ? nl : nv;
+    for (unsigned k = 0; k < n; k++) {
+      struct vline *v = new_line();
+      if (!v) return;
+      if (k < nl) { v->a = lab[k]; v->ax = TEXT_X; v->flags |= VL_LABEL; }
+      if (k < nv) { v->b = val[k]; v->bx = sep < pe ? VALUE_X : TEXT_X; }
+      if (!k && !first) v->flags |= VL_SEP;
+    }
+    if (n) first = 0;
+    ps = pe + 1;
+  }
+}
+
+static int open_section(int i) {
+  uint32_t t0 = cycles();
+  struct secinfo *s = &secs[i];
+  text_len = s->len;
+  text_cut = 0;
+  if (text_len > TEXT_MAX) {                  /* cut at the last line end that fits */
+    text_len = TEXT_MAX;
+    text_cut = 1;
+    STATS->truncated++;
+  }
+  if (wiki_read(rec_pos + s->start, text, text_len) != WE_OK) return 0;
+  if (text_cut) {
+    uint32_t e = text_len;
+    while (e > 0 && text[e - 1] != '\n') e--;
+    if (e > TEXT_MAX / 2) text_len = e;
+  }
+  text[text_len] = 0;
+  nlines = 0;
+  if (s->kind == K_FACTS) layout_facts(); else layout_text();
+  if (text_cut || nlines >= MAX_LINES) {
+    struct vline *v = new_line();
+    if (!v && nlines) v = &lines[nlines - 1];
+    if (v) { memset(v, 0, sizeof *v); v->flags = VL_NOTE; }
+  }
+  cur_sec = i;
+  STATS->section = (uint32_t)i;
+  STATS->lines = nlines;
+  STATS->text_len = text_len;
+  uint32_t t = cycles() - t0;
+  if (t > STATS->layout_cycles_max) STATS->layout_cycles_max = t;
+  return 1;
+}
+
+/* ================= drawing the reader ================= */
+#define READ_ROWS 9
+static unsigned top;
+static int link_sel = -1;                 /* the selected link's number in the article, -1 none */
+static uint16_t shown_links[64];
+static unsigned nshown;
+
+static void note_link(unsigned l) {
+  for (unsigned i = 0; i < nshown; i++) if (shown_links[i] == l) return;
+  if (nshown < 64) shown_links[nshown++] = (uint16_t)l;
+}
+
+/* A piece at x, y: plain text in fg, links in the link colour, underlined;
+ * the selected link on the selection colour. */
+static void draw_piece(int x, int y, const struct piece *p, uint16_t fg) {
+  static char run[260];
+  int in = p->in;
+  unsigned link = p->link;
+  uint32_t i = p->off, end = p->off + p->len;
+  while (i < end) {
+    unsigned n = 0;
+    while (i < end && n < sizeof run - 4) {
+      uint8_t c = text[i];
+      if (c == 1 || c == 2) break;
+      if (c < 0x20) { i++; continue; }
+      run[n++] = (char)c;
+      i++;
+    }
+    run[n] = 0;
+    if (n) {
+      unsigned w = txt_width(run);
+      if (in) {
+        note_link(link);
+        if ((int)link == link_sel) ui_fill(x - 1, y, (int)w + 2, 16, C_BLUE);
+        txt_draw(x, y, 0, 240, run, 0, C_LINK);
+        ui_fill(x, y + 14, (int)w, 1, C_ULINE);
+      } else {
+        txt_draw(x, y, 0, 240, run, 0, fg);
+      }
+      x += (int)w;
+    }
+    if (i < end && text[i] == 1) {
+      if (i + 3 > end) break;
+      in = 1;
+      link = text[i + 1] | text[i + 2] << 8;
+      i += 3;
+    } else if (i < end && text[i] == 2) {
+      in = 0;
+      i++;
+    }
+  }
+}
+
+static void draw_reader(void) {
+  static char title[160];
+  char *o = fmt_s(title, art_title);
+  if (cur_sec >= 0 && secs[cur_sec].kind != K_SUMMARY) { o = fmt_s(o, ": "); fmt_s(o, secs[cur_sec].name); }
+  char right[16];
+  unsigned pct = nlines > READ_ROWS ? (top * 100u + (nlines - READ_ROWS) / 2) / (nlines - READ_ROWS) : 100;
+  if (pct > 100) pct = 100;
+  o = fmt_u(right, pct);
+  fmt_s(o, "%");
+  ui_header(title, right);
+  ui_fill(0, ROW_Y, 240, 160 - ROW_Y, C_WHITE);
+  nshown = 0;
+  for (unsigned r = 0; r < READ_ROWS; r++) {
+    unsigned li = top + r;
+    if (li >= nlines) break;
+    struct vline *v = &lines[li];
+    int y = ROW_Y + (int)r * 16;
+    if (v->flags & VL_SEP) ui_fill(TEXT_X, y, TEXT_X1 - TEXT_X, 1, C_RULE);
+    if (v->flags & VL_NOTE) {
+      txt_draw(TEXT_X, y, 0, 240, "(the rest is too long)", 0, C_GREY);
+      continue;
+    }
+    if (v->flags & VL_BULLET) ui_fill(TEXT_X + 3, y + 7, 4, 4, C_BLACK);
+    if (v->a.len) draw_piece(v->ax, y, &v->a, (v->flags & VL_LABEL) ? C_LABEL : C_BLACK);
+    if (v->b.len) draw_piece(v->bx, y, &v->b, C_BLACK);
+  }
+  if (link_sel >= 0) {                     /* (the selected link scrolled away: none) */
+    int seen = 0;
+    for (unsigned i = 0; i < nshown; i++) if (shown_links[i] == link_sel) seen = 1;
+    if (!seen) { link_sel = -1; }
+  }
+  STATS->screen = SCR_READER;
+  STATS->line_top = top;
+  STATS->link_sel = link_sel < 0 ? 0xFFFFu : (uint32_t)link_sel;
+  STATS->links_shown = nshown;
+}
+
+/* ================= the back history ================= */
+struct place { uint32_t art; int16_t sec; uint16_t top; };
+#define HISTORY 24
+static struct place hist[HISTORY];
+static unsigned nhist;
+
+static void push_place(void) {
+  if (cur_art == 0xFFFFFFFFu) return;
+  if (nhist == HISTORY) { memmove(hist, hist + 1, sizeof hist[0] * (HISTORY - 1)); nhist--; }
+  hist[nhist].art = cur_art;
+  hist[nhist].sec = (int16_t)cur_sec;
+  hist[nhist].top = (uint16_t)top;
+  nhist++;
+  STATS->history = nhist;
+}
+
+/* ================= screens ================= */
+static void message(const char *title, const char *lines_) {
+  ui_message(title, lines_);
+  input_reset();
+  for (;;) {
+    ui_wait_frame();
+    if (input_frame() & (KEY_A | KEY_B)) return;
+  }
+}
+
+static void busy(const char *what) {
+  ui_fill(0, 144, 240, 16, C_WHITE);
+  small_draw((240 - (int)small_width(what)) / 2, 148, what, C_GREY);
+  scr_present();
+}
+
+enum { GO_SEARCH, GO_ARTICLE, GO_READER };
+static int reader(void);
+
+static void sec_row(const struct list *l, unsigned i, struct row *o) {
+  (void)l;
+  struct secinfo *s = &secs[i];
+  char *p = o->text;
+  for (unsigned k = 0; k < s->level; k++) p = fmt_s(p, "   ");
+  fmt_s(p, s->name);
+  if (!s->len) o->flags |= RF_GREY;
+  if ((int)i == last_sec) fmt_s(o->right, "L");
+}
+
+/* The article's sections; returns GO_SEARCH or GO_READER (a section open). */
+static int article(int sel) {
+  struct list l = {.title = art_title, .count = nsecs, .sel = sel < 0 ? 0 : (unsigned)sel,
+                   .exits = KEY_A | KEY_B | KEY_L, .screen = SCR_ARTICLE, .row = sec_row,
+                   .empty = "This article has no text."};
+  STATS->article = cur_art;
+  unsigned k = list_run(&l);
+  if (k == KEY_L) {
+    if (last_sec < 0) return GO_ARTICLE;
+    STATS->reopened++;
+    l.sel = (unsigned)last_sec;
+  } else if (k != KEY_A) return GO_SEARCH;
+  if (!nsecs || !secs[l.sel].len) return GO_ARTICLE;
+  busy("Opening...");
+  if (!open_section((int)l.sel)) { message("gbawiki", "The section could not be read.\n\nA: OK"); return GO_ARTICLE; }
+  top = sec_top[l.sel];
+  if (top >= nlines) top = 0;
+  link_sel = -1;
+  return GO_READER;
+}
+
+static int follow_link(void) {
+  static char t[256];
+  uint32_t a;
+  if (link_sel < 0 || !link_title((unsigned)link_sel, t)) return 0;
+  busy("Opening...");
+  if (!wiki_find(t, &a)) {
+    STATS->link_misses++;
+    static char m[320];
+    char *o = fmt_s(m, "\"");
+    o = fmt_s(o, t);
+    fmt_s(o, "\"\nis not in this edition.\n\nA: OK");
+    message("gbawiki", m);
+    return 0;
+  }
+  sec_top[cur_sec] = (uint16_t)top;
+  push_place();
+  if (!open_article(a)) { message("gbawiki", "The article could not be read.\n\nA: OK"); return 0; }
+  STATS->links_followed++;
+  return 1;
+}
+
+/* The reader; returns GO_ARTICLE (its sections) or after a link GO_ARTICLE of the new article. */
+static int reader(void) {
+  input_reset();
+  draw_reader();
+  uint32_t rep[4] = {0};
+  for (;;) {
+    ui_wait_frame();
+    unsigned p = input_frame(), h = input_held;
+    int moved = 0;
+    static const unsigned keys[4] = {KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT};
+    for (unsigned j = 0; j < 4; j++) {
+      int step = 0;
+      if (p & keys[j]) { step = 1; rep[j] = vblank_count + 20; }
+      else if ((h & keys[j]) && (int32_t)(vblank_count - rep[j]) >= 0) { step = 1; rep[j] = vblank_count + (j < 2 ? 4 : 10); }
+      if (!step) continue;
+      unsigned maxtop = nlines > READ_ROWS ? nlines - READ_ROWS : 0;
+      unsigned old = top;
+      if (j == 0 && top) top--;
+      if (j == 1 && top < maxtop) top++;
+      if (j == 2) top = top > READ_ROWS - 1 ? top - (READ_ROWS - 1) : 0;
+      if (j == 3) top = top + READ_ROWS - 1 < maxtop ? top + READ_ROWS - 1 : maxtop;
+      if (top != old) moved = 1;
+    }
+    if (moved) draw_reader();
+    if (p & KEY_R) {                         /* the next link on the screen */
+      if (nshown) {
+        unsigned k = 0;
+        if (link_sel >= 0)
+          for (unsigned i = 0; i < nshown; i++) if (shown_links[i] == link_sel) { k = i + 1; break; }
+        link_sel = k < nshown ? shown_links[k] : -1;
+        draw_reader();
+      }
+    }
+    if ((p & KEY_A) && link_sel >= 0) {
+      if (follow_link()) return GO_ARTICLE;
+      draw_reader();
+    }
+    if (p & (KEY_B | KEY_L)) {
+      sec_top[cur_sec] = (uint16_t)top;
+      last_sec = cur_sec;
+      return GO_ARTICLE;
+    }
+  }
+}
+
+/* ---- search ---- */
+#define RESULTS 64
+#define RES_ROWS 8
+static struct wiki_hit res[RESULTS];
+static unsigned nres, res_sel, res_top;
+static wiki_pos res_next;
+static char typed_shown[80];
+static int searched;
+
+static void do_search(const char *typed) {
+  static char q[192];
+  uint32_t t0 = cycles();
+  wiki_fold(typed, q, sizeof q);
+  wiki_pos p;
+  nres = 0;
+  res_sel = res_top = 0;
+  if (wiki_seek(q, &p)) nres = wiki_list(p, res, RESULTS, &res_next);
+  uint32_t t = cycles() - t0;
+  if (t > STATS->search_cycles_max) STATS->search_cycles_max = t;
+  STATS->results = nres;
+}
+
+static void more_results(void) {               /* the list goes on past its end */
+  if (nres < RESULTS) return;
+  unsigned keep = RES_ROWS;
+  memmove(res, res + nres - keep, sizeof res[0] * keep);
+  res_sel -= nres - keep;
+  res_top = res_top >= nres - keep ? res_top - (nres - keep) : 0;
+  wiki_pos nx;
+  unsigned n = wiki_list(res_next, res + keep, RESULTS - keep, &nx);
+  res_next = nx;
+  nres = keep + n;
+}
+
+static char status_shown[24];
+static void draw_status(void) {
+  const char *g = writer_group();
+  const char *m = writer_caps() ? "Caps" : writer_shift() ? "Shift" : "";
+  char now[24];
+  char *o = fmt_s(now, g ? g : "");
+  o = fmt_s(o, "|");
+  fmt_s(o, m);
+  if (!strcmp(now, status_shown)) return;
+  strcpy(status_shown, now);
+  ui_fill(150, 0, 90, ROW_Y - 1, C_WHITE);
+  if (g && g[0]) small_draw(234 - (int)small_width(g), 4, g, C_GREY);
+  if (m[0]) small_draw(234 - (int)small_width("abc") - 6 - (int)small_width(m), 4, m, C_GREY);
+}
+
+static void draw_search(void) {
+  ui_header("gbawiki", 0);
+  status_shown[0] = 1;
+  status_shown[1] = 0;
+  draw_status();
+  /* the typed line */
+  const char *t = writer_text();
+  unsigned caret = writer_caret();
+  ui_fill(0, ROW_Y, 240, 18, C_WHITE);
+  ui_fill(2, ROW_Y + 1, 236, 16, RGB15(29, 29, 29));
+  static char before[80];
+  unsigned n = caret < sizeof before - 1 ? caret : sizeof before - 1;
+  memcpy(before, t, n);
+  before[n] = 0;
+  int w = (int)txt_width(before), x = 6;
+  if (x + w > 226) x = 226 - w;               /* the caret stays in view */
+  if (!t[0]) txt_draw(6, ROW_Y + 1, 0, 240, "Search", 0, C_LIGHT);
+  else txt_draw(x, ROW_Y + 1, 4, 236, t, 0, C_BLACK);
+  ui_fill(x + w, ROW_Y + 2, 1, 14, C_BLACK);
+  ui_fill(0, ROW_Y + 17, 240, 1, C_GREY);
+  /* the results */
+  if (res_sel < res_top) res_top = res_sel;
+  if (res_sel >= res_top + RES_ROWS) res_top = res_sel - RES_ROWS + 1;
+  for (unsigned r = 0; r < RES_ROWS; r++) {
+    int y = ROW_Y + 18 + (int)r * 16;
+    if (y + 16 > 160) break;
+    unsigned i = res_top + r;
+    uint16_t bg = i == res_sel && i < nres ? C_BLUE : C_WHITE;
+    ui_fill(0, y, 240, 16, bg);
+    if (i >= nres) continue;
+    struct wiki_hit *h = &res[i];
+    unsigned whole;
+    unsigned x1 = h->redirect ? 210 : 234;
+    size_t k = txt_fit(h->title, x1 - 6, &whole);
+    static char cut[HIT_TITLE + 4];
+    memcpy(cut, h->title, k);
+    cut[k] = 0;
+    if (!whole) strcat(cut, "...");
+    txt_draw(6, y, 0, x1, cut, 0, C_BLACK);
+    if (h->redirect) small_draw(234 - (int)small_width("->"), y + 5, "->", C_GREY);
+  }
+  STATS->screen = SCR_SEARCH;
+  STATS->sel = res_sel;
+  STATS->count = nres;
+  STATS->typed_len = (uint32_t)strlen(t);
+}
+
+static int menu(void);
+
+/* Returns GO_ARTICLE when an article was opened. */
+static int search(void) {
+  input_reset();
+  if (!searched || strcmp(typed_shown, writer_text())) { strcpy(typed_shown, writer_text()); do_search(typed_shown); searched = 1; }
+  draw_search();
+  for (;;) {
+    ui_wait_frame();
+    input_frame();
+    unsigned f = writer_frame((uint16_t)input_held);
+    int redraw = 0;
+    if (f & WRITER_TEXT) {
+      if (strcmp(typed_shown, writer_text())) { strcpy(typed_shown, writer_text()); do_search(typed_shown); }
+      redraw = 1;
+    }
+    if ((f & WRITER_UP) && res_sel) { res_sel--; redraw = 1; }
+    if ((f & WRITER_DOWN) && nres) {
+      if (res_sel + 1 >= nres) more_results();
+      if (res_sel + 1 < nres) { res_sel++; redraw = 1; }
+    }
+    if (f & WRITER_PAGE_NEXT) {
+      for (unsigned k = 0; k < RES_ROWS; k++) { if (res_sel + 1 >= nres) more_results(); if (res_sel + 1 < nres) res_sel++; }
+      redraw = 1;
+    }
+    if (f & WRITER_PAGE_PREV) { res_sel = res_sel > RES_ROWS ? res_sel - RES_ROWS : 0; redraw = 1; }
+    if ((f & (WRITER_START_A | WRITER_START_ALONE)) && nres) {
+      busy("Opening...");
+      push_place();
+      nhist = 0;                               /* (a new search starts a new history) */
+      if (open_article(res[res_sel].article)) return GO_ARTICLE;
+      message("gbawiki", "The article could not be read.\n\nA: OK");
+      redraw = 1;
+    }
+    if (f & WRITER_START_SELECT) {
+      if (menu() == GO_ARTICLE) return GO_ARTICLE;
+      input_reset();
+      redraw = 1;
+    }
+    if (redraw) draw_search();
+    else draw_status();
+  }
+}
+
+/* ---- the menu (START+SELECT) ---- */
+static const char *const about_titles[] = {"About gbawiki", "Searching", "Reading"};
+static const char *const about_lines[][9] = {
+  {"gbawiki " VERSION " by Halim Jarrar", "Wikipedia from the SD card.", "", "Text: Wikipedia (CC BY-SA 4.0).",
+   "Typing: GBAWriter's (GPL-3.0).", "SD: gbaSD. Inflate: miniz (MIT).", "Font: SuperFW (Latin, Greek,", "Cyrillic).", "Left / Right: more"},
+  {"#Typing (as gbawriter)", "Hold a D-pad direction, tap", "B / A / R for its letters;", "L: more letters. A alone:", "space, B alone: delete.", "#Results", "START+Up/Down: choose,", "START+L/R: a page, START:", "open, START+SELECT: menu"},
+  {"#An article", "A: open a section, L: open the", "one you read last, B: back", "#Reading", "Up / Down: scroll, Left /", "Right: a page; L or B: the", "sections (L opens it again);", "R: next link, A: follow it,", "B (sections): back"},
+};
+
+static int menu(void) {
+  static const char *const opts[] = {"Random article", "About"};
+  int c = ui_choose("gbawiki", opts, 2, 0, SCR_GW_MENU);
+  if (c == 0) {
+    static uint32_t seed = 0x9E3779B9u;
+    seed ^= vblank_count * 2654435761u ^ cycles();
+    seed = seed * 1664525u + 1013904223u;
+    if (!wiki.articles) return GO_SEARCH;
+    uint32_t a = (uint32_t)(((uint64_t)seed * wiki.articles) >> 32);
+    busy("Opening...");
+    nhist = 0;
+    STATS->randoms++;
+    if (open_article(a)) return GO_ARTICLE;
+  } else if (c == 1) {
+    ui_pages(about_titles, about_lines, 3, SCR_GW_ABOUT);
+  }
+  return GO_SEARCH;
+}
+
+/* ================= start ================= */
+static const char *cart_name(unsigned k) {
+  return k == CART_SUPERCARD ? "SuperCard" : k == CART_EZFO ? "EZ-Flash Omega" : k == CART_EDGBA ? "EverDrive" : "no card";
+}
+
+static void fatal(const char *t) {
+  for (;;) { message("gbawiki", t); }
+}
+
+static void choose_edition(void) {
+  static char names[WIKI_MAX_EDITIONS][20];
+  int n = wiki_editions(names, WIKI_MAX_EDITIONS);
+  if (n < 0)
+    fatal(n == -WE_NO_FOLDER ? "No folder gbawiki on the\nSD card.\n\nCopy an edition (the files\nNAME.inf, .idx, .art, .blk\nand NAME-000.dat) into\n/gbawiki." :
+                               "No edition in /gbawiki\n(a NAME.inf file and the\nfiles that go with it).");
+  int pick = 0;
+  if (n > 1) {
+    static const char *opts[WIKI_MAX_EDITIONS];
+    for (int i = 0; i < n; i++) opts[i] = names[i];
+    do pick = ui_choose("Choose an edition", opts, (unsigned)n, 0, SCR_EDITION); while (pick < 0);
+  }
+  ui_message("gbawiki", "Opening the edition...");
+  int r = wiki_open(names[pick]);
+  STATS->wiki_ok = (uint32_t)r;
+  if (r != WE_OK) {
+    static char m[200];
+    char *o = fmt_s(m, "The edition ");
+    o = fmt_s(o, names[pick]);
+    o = fmt_s(o, "\ncould not be opened (");
+    o = fmt_u(o, (uint32_t)r);
+    fmt_s(o, ").\n\nAre all its files there?");
+    fatal(m);
+  }
+}
+
+int main(void) {
+  volatile struct gbv_stats *s = STATS;
+  for (unsigned i = 0; i < 0x1000 / 4; i++) ((volatile uint32_t *)GBV_STATS_ADDR)[i] = 0;
+  s->magic = GBV_STATS_MAGIC;
+  s->state = ST_BOOT;
+  s->article = 0xFFFFFFFFu;
+  ui_begin();
+  R32(IRQ_VECTOR) = (uint32_t)irq_handler;
+  R16(REG_DISPSTAT) = 1 << 3;                      /* VBlank IRQ */
+  R16(REG_IE) = IRQ_VBLANK;
+  R16(REG_TM2CNT) = 0; R16(REG_TM3CNT) = 0;        /* the cycle counter (hw.h cycles()) */
+  R16(REG_TM3CNT + 2) = 0x0084;
+  R16(REG_TM2CNT + 2) = 0x0080;
+  R16(REG_IME) = 1;
+  ui_message("gbawiki", "Reading the SD card...");
+  ezfo_irq_live = 1;
+  FRESULT r = f_mount(&fs, "", 1);
+  s->cart = cart_kind;
+  R16(REG_WAITCNT) |= 0x4000;                      /* ROM prefetch (as gbatime) */
+  if (r != FR_OK) {
+    static char t[160];
+    char *o = fmt_s(t, "No SD card found (");
+    o = fmt_u(o, r);
+    o = fmt_s(o, ", ");
+    o = fmt_s(o, cart_name(cart_kind));
+    fmt_s(o, ").\n\nTurn the GBA off, check the\ncard and start again.");
+    fatal(t);
+  }
+  choose_edition();
+  writer_begin("");
+  s->state = ST_PICKER;
+  int go = GO_SEARCH, sel = 0;
+  for (;;) {
+    if (go == GO_SEARCH) {
+      go = search();
+      sel = 0;
+    } else if (go == GO_ARTICLE) {
+      int g = article(sel);
+      if (g == GO_SEARCH) {                    /* B: back to the article before, or to the search */
+        if (nhist) {
+          struct place pl = hist[--nhist];
+          STATS->history = nhist;
+          busy("Opening...");
+          if (open_article(pl.art) && pl.sec >= 0 && pl.sec < (int)nsecs && open_section(pl.sec)) {
+            top = pl.top < nlines ? pl.top : 0;
+            last_sec = pl.sec;
+            link_sel = -1;
+            go = GO_READER;
+            continue;
+          }
+          go = GO_ARTICLE;
+          sel = 0;
+          continue;
+        }
+        go = GO_SEARCH;
+      } else {
+        go = g;
+      }
+    } else {
+      sel = cur_sec;
+      go = reader();
+      if (cur_sec >= 0 && go == GO_ARTICLE && last_sec != cur_sec) sel = 0;   /* (a link: a new article) */
+    }
+  }
+}
