@@ -14,9 +14,14 @@ Card files (little-endian), described in docs/FORMAT.md:
   NAME.blk       per compressed block: u16 part, u16 compressed size, u32 offset
   NAME-NNN.dat   compressed blocks (raw deflate, 32 KiB each, shared dictionary)
 """
-import argparse, bz2, html, multiprocessing as mp, re, struct, sys, time, unicodedata, zlib
+import argparse, bz2, html, multiprocessing as mp, os, re, struct, sys, time, unicodedata, zlib
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+if sys.stderr is None:      # (a windowed app has none: the builder app)
+    sys.stderr = open(os.devnull, "w")
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w")
 
 import mwparserfromhell as mw
 
@@ -59,12 +64,39 @@ DATE_TEMPLATES = {'birth date', 'birth date and age', 'death date', 'death date 
                   'birth year and age', 'death year and age', 'b-da', 'd-da', 'dob and age'}
 
 
-def fold(s):
-    """Search key: no accents, lower case, single spaces (the GBA folds the typed text the same way)."""
+FOLD = 2      # search keys: 2 = letters and digits only (spaces and punctuation left out); 1 = 1.0's
+
+
+def fold1(s):
+    """1.0's search key: no accents, lower case, single spaces."""
     s = unicodedata.normalize('NFKD', s)
     s = ''.join(c for c in s if not unicodedata.combining(c))
     s = s.casefold().replace('_', ' ')
     return ' '.join(s.split())
+
+
+def keep(c):
+    """A letter or digit for the search key (the GBA's wiki_fold() keeps the same)."""
+    o = ord(c)
+    if o < 0x80:
+        return c.isalnum()
+    return not (o <= 0xBF or o in (0xD7, 0xF7) or 0x2000 <= o <= 0x2BFF or 0x2E00 <= o <= 0x2E7F
+                or 0x3000 <= o <= 0x303F or 0xFE30 <= o <= 0xFE4F or 0xFF00 <= o <= 0xFF0F
+                or 0xFF1A <= o <= 0xFF20 or 0xFF3B <= o <= 0xFF40 or 0xFF5B <= o <= 0xFF65)
+
+
+def fold(s):
+    """Search key: no accents, lower case, only letters and digits ("A.F.C. Wimbledon" -> afcwimbledon,
+    "Coca-Cola" -> cocacola); a title of symbols only keeps fold1()'s."""
+    f = fold1(s)
+    k = ''.join(c for c in f if keep(c))
+    return k or f
+
+
+def implicit_key(tb):
+    """The key the GBA makes of an ASCII title when none is stored."""
+    k = bytes(c for c in tb.lower() if chr(c).isalnum())
+    return k or b' '.join(tb.lower().split())
 
 
 # ---------------------------------------------------------------- wikitext -> text with marks
@@ -482,9 +514,23 @@ def work(item):
 
 # ---------------------------------------------------------------- dump reading
 
+_RAW = None    # the dump file being read (read_fraction())
+_POOL = None   # the worker processes of the build running (the builder app stops them on Cancel)
+
+
+def read_fraction():
+    """How much of the dump the running build has read (0..1)."""
+    try:
+        return _RAW.tell() / max(1, os.fstat(_RAW.fileno()).st_size)
+    except Exception:
+        return 0.0
+
+
 def pages(path):
+    global _RAW
     ns = None
-    f = bz2.open(path) if str(path).endswith('.bz2') else open(path, 'rb')
+    _RAW = open(path, 'rb')
+    f = bz2.open(_RAW) if str(path).endswith('.bz2') else _RAW
     for ev, el in ET.iterparse(f, events=('end',)):
         if ns is None:
             ns = el.tag[:el.tag.index('}') + 1] if el.tag.startswith('{') else ''
@@ -570,7 +616,7 @@ def write_index(out, name, entries):
     for key, title, aid, red in entries:
         tb = title.encode('utf-8')[:255]
         kb = key.encode('utf-8')[:255]
-        own = kb != tb.lower() if all(c < 128 for c in tb) else True
+        own = kb != implicit_key(tb) if all(c < 128 for c in tb) else True
         flags = (1 << 31 if red else 0) | (1 << 30 if own else 0)
         e = struct.pack('<I', aid | flags) + bytes([len(tb)]) + tb + ((bytes([len(kb)]) + kb) if own else b'')
         if len(cur) + len(e) + 4 > SECTOR:              # 4: the 0xFFFFFFFF end mark
@@ -583,7 +629,7 @@ def write_index(out, name, entries):
     return len(sectors) // SECTOR
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument('dump')
     ap.add_argument('out')
@@ -592,7 +638,13 @@ def main():
     ap.add_argument('--limit', type=int, default=0)
     ap.add_argument('--jobs', type=int, default=mp.cpu_count())
     ap.add_argument('--no-dict', action='store_true')
-    a = ap.parse_args()
+    ap.add_argument('--label', default='', help='the name gbawiki shows, e.g. "Simple English Wikipedia"')
+    build(ap.parse_args(argv))
+
+
+def build(a, log=print, stop=lambda: False):
+    """a: dump, out, name, intro, limit, jobs, no_dict, label (main()'s arguments). log(text): progress lines;
+    stop(): True cancels (between articles). Returns the files made."""
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
@@ -600,6 +652,8 @@ def main():
     def items():
         n = 0
         for title, target, text in pages(a.dump):
+            if stop():
+                raise KeyboardInterrupt('cancelled')
             if target is not None:
                 redirects.append((title, target))
                 continue
@@ -609,7 +663,8 @@ def main():
             yield title, text, a.intro
 
     redirects, titles, offsets = [], [], []
-    pool = mp.Pool(a.jobs)
+    global _POOL
+    pool = _POOL = mp.Pool(a.jobs)
     results = pool.imap(work, items(), chunksize=64)
     first = []
     blocks = None
@@ -631,7 +686,7 @@ def main():
         offsets.append(blocks.write(rec))
         count += 1
         if count % 20000 == 0:
-            print(f'  {len(titles)} articles, {blocks.packed / 1e6:.0f} MB, {time.time() - t0:.0f} s', flush=True)
+            log(f'  {len(titles)} articles, {blocks.packed / 1e6:.0f} MB, {time.time() - t0:.0f} s')
     if blocks is None:
         blocks = Blocks(out, a.name, None if a.no_dict else make_dict([r for _, r in first]))
         for t, r in first:
@@ -656,15 +711,18 @@ def main():
                               BLOCK, len(zdict), 1 if a.intro else 0)
     name = a.name.encode()[:16]
     inf += bytes([len(name)]) + name.ljust(16, b'\0')
+    label = (a.label or a.name).encode()[:47]
+    inf = inf.ljust(60, b'\0') + struct.pack('<I', FOLD) + bytes([len(label)]) + label
     inf = inf.ljust(SECTOR, b'\0') + zdict
     (out / f'{a.name}.inf').write_bytes(inf)
     files = sorted(out.glob(f'{a.name}*'))
     total = sum(f.stat().st_size for f in files)
-    print(f'{len(titles)} articles, {nred} redirects, {len(blocks.table)} blocks: text {blocks.raw / 1e6:.1f} MB -> '
+    log(f'{len(titles)} articles, {nred} redirects, {len(blocks.table)} blocks: text {blocks.raw / 1e6:.1f} MB -> '
           f'{blocks.packed / 1e6:.1f} MB ({blocks.packed / max(blocks.raw, 1) * 100:.0f} %), all files '
           f'{total / 1e6:.1f} MB, {time.time() - t0:.0f} s')
     for f in files:
-        print(f'  {f.name:18} {f.stat().st_size / 1e6:9.1f} MB')
+        log(f'  {f.name:18} {f.stat().st_size / 1e6:9.1f} MB')
+    return files
 
 
 if __name__ == '__main__':

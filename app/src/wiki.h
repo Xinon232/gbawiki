@@ -12,7 +12,9 @@ enum { WE_OK = 1, WE_NO_FOLDER, WE_NO_EDITION, WE_BAD_INF, WE_OPEN, WE_READ, WE_
 
 struct wiki_info {
   uint32_t articles, entries, sectors, blocks, parts, block_size, dict_len, intro;
+  uint32_t fold;                 /* search keys: 2 letters and digits only, 0/1 1.0's (spaces kept) */
   char name[20];                 /* the edition's name (simplewiki) */
+  char label[48];                /* what it is called (Simple English Wikipedia); the name if none */
 };
 extern struct wiki_info wiki;
 
@@ -21,6 +23,8 @@ extern struct wiki_info wiki;
 int wiki_editions(char names[][20], unsigned max);
 /* Opens one: WE_OK or the error. */
 int wiki_open(const char *name);
+/* The label of an edition without opening it (the name if it has none); 1 read. */
+void wiki_label(const char *name, char *out, unsigned max);
 
 /* ---- titles (NAME.idx) ---- */
 #define HIT_TITLE 96
@@ -31,7 +35,8 @@ struct wiki_hit {
 };
 /* A place in the index: sector << 16 | entry number in it. */
 typedef uint32_t wiki_pos;
-/* The folded search key of s (no accents, lower case, single spaces), as the builder's fold(). */
+/* The folded search key of s, as the builder's fold(): no accents, lower case, letters and
+ * digits only (fold 2; s of symbols only and fold 1: single spaces kept). */
 void wiki_fold(const char *s, char *out, unsigned max);
 /* The first entry whose key is at or after `folded`. */
 int wiki_seek(const char *folded, wiki_pos *pos);

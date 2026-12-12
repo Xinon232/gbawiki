@@ -11,10 +11,8 @@ from pathlib import Path
 SECTOR = 512
 
 
-def fold(s):
-    s = unicodedata.normalize('NFKD', s)
-    s = ''.join(c for c in s if not unicodedata.combining(c))
-    return ' '.join(s.casefold().replace('_', ' ').split())
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from build_wiki import fold, fold1, implicit_key   # noqa: E402
 
 
 class Wiki:
@@ -25,6 +23,8 @@ class Wiki:
         (self.articles, self.entries, self.sectors, self.nblocks, self.parts, self.block, dlen,
          self.intro) = struct.unpack_from('<8I', inf, 8)
         self.zdict = inf[SECTOR:SECTOR + dlen]
+        self.fold, = struct.unpack_from('<I', inf, 60)
+        self.label = inf[65:65 + inf[64]].decode() if self.fold >= 2 else name
         self.idx = open(self.d / f'{name}.idx', 'rb')
         self.art = open(self.d / f'{name}.art', 'rb')
         self.blk = (self.d / f'{name}.blk').read_bytes()
@@ -49,7 +49,7 @@ class Wiki:
                 key = b[i + 1:i + 1 + kl].decode('utf-8')
                 i += 1 + kl
             else:
-                key = title.lower()
+                key = (implicit_key(title.encode()).decode() if self.fold >= 2 else title.lower())
             out.append((key, title, v & 0x3FFFFFFF, bool(v >> 31)))
         return out
 
@@ -90,6 +90,8 @@ class Wiki:
         while len(out) < n:
             b, o = divmod(pos + len(out), self.block)
             data = self.block_data(b)
+            if o >= len(data):
+                break                                 # (the end of the stream)
             out += data[o:o + n - len(out)]
         return bytes(out)
 
