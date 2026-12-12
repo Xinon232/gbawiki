@@ -21,7 +21,7 @@ enum { ST_BOOT, ST_PICKER, ST_PLAYING, ST_PAUSED, ST_SEEKING, ST_ENDED, ST_ERROR
 /* gbatime's screens (stats->screen) */
 enum { SCR_NONE, SCR_LIST, SCR_PROMPT, SCR_MENU, SCR_ANGLE, SCR_SEEK, SCR_SETTINGS, SCR_CHOICE, SCR_ABOUT,
        SCR_PLAYBACK, SCR_MESSAGE, SCR_SLEEP, SCR_SUBS, SCR_IMPORT, SCR_DEFAULTS,
-       SCR_SEARCH = 40, SCR_ARTICLE, SCR_READER, SCR_EDITION, SCR_GW_MENU, SCR_GW_ABOUT, SCR_BOOKMARKS, SCR_CONFIRM };   /* gbawiki */
+       SCR_SEARCH = 40, SCR_ARTICLE, SCR_READER, SCR_EDITION, SCR_GW_MENU, SCR_GW_ABOUT, SCR_BOOKMARKS, SCR_CONFIRM, SCR_GW_CONTROLS };   /* gbawiki */
 
 struct gbv_seek_log {          /* one seek */
   uint32_t from_frame;         /* picture on screen when the key was pressed */

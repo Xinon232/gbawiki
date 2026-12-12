@@ -706,8 +706,8 @@ static int search(void) {
   draw_search();
   for (;;) {
     ui_wait_frame();
-    input_frame();
-    unsigned f = writer_frame((uint16_t)input_held);
+    unsigned pr = input_frame();             /* (a tap the busy screen missed still counts: input_frame saw it) */
+    unsigned f = writer_frame((uint16_t)(input_held | pr));
     int redraw = 0;
     if (f & WRITER_TEXT) {
       if (strcmp(typed_shown, writer_text())) { strcpy(typed_shown, writer_text()); do_search(typed_shown); }
@@ -744,12 +744,34 @@ static int search(void) {
 }
 
 /* ---- settings (START+B on the search) ---- */
-static const char *const about_titles[] = {"About gbawiki", "Searching", "Reading"};
+static const char *const about_titles[] = {"About gbawiki"};
 static const char *const about_lines[][9] = {
   {"gbawiki " VERSION " by halimj", "Wikipedia from the SD card.", "", "Text: Wikipedia (CC BY-SA 4.0).",
-   "Typing: GBAWriter's (GPL-3.0).", "SD: gbaSD. Inflate: miniz (MIT).", "Font: SuperFW (Latin, Greek,", "Cyrillic).", "Left / Right: more"},
-  {"#Typing (as gbawriter)", "Hold a D-pad direction, tap", "B / A / R for its letters;", "L: more letters. A alone:", "space, B alone: delete.", "#Results", "START+Up/Down: choose,", "START+L/R: a page, START+A:", "open, START+B: settings"},
-  {"#An article", "A: open a section, L: the one", "read last, B: back,", "START: bookmark", "#Reading", "Up/Down: scroll, Left/Right: a", "page; R / L: next / last link,", "A: follow it; B: the sections;", "SELECT: the Summary"},
+   "Typing: GBAWriter's (GPL-3.0).", "SD: gbaSD. Inflate: miniz (MIT).", "Font: SuperFW (Latin, Greek,", "Cyrillic).", "Keys: Settings > Controls"},
+};
+
+/* Controls: the search's keys first, then gbawriter's typing (its own help, gbawriter's writer_help.cpp), then reading. */
+static const char *const ctl_titles[] = {"Search results", "Letters", "L layer", "Spaces and case", "Symbols", "Accents",
+                                         "An article", "Reading", "Bookmarks"};
+static const char *const ctl_lines[][9] = {
+  {"#Hold START and press", "Up/Down: choose a result.", "L/R: a page of results.", "A: open it (or START alone).",
+   "B: Settings.", "#Typing", "With gbawriter's keys (next", "pages). Accents, spaces and", "punctuation don't matter."},
+  {"Hold a direction, then", "B / A / R: letter 1 / 2 / 3.", "#Letters", "Up: abc    Right: hij", "Down: nop  Left: tuw",
+   "#Two more", "Hold Right, press R twice: g.", "Hold Left, press R twice: v.", ""},
+  {"Hold L and a direction,", "then B / A / R:", "#Letters", "Up: def    Right: klm", "Down: qrs  Left: xyz", "",
+   "L is held, it is never", "switched on and off.", ""},
+  {"#Spaces", "A alone: space.  B: delete.", "Hold A or B alone: repeat.", "#Case", "Short R alone: Shift.",
+   "Hold R alone (0.8 s): Caps.", "R alone again: back to normal.", "(The search ignores case.)", ""},
+  {"Select alone: types a period.", "Keep Select held to change it.", "#While Select is held", "Up/Down: 1 2 3 4 5 6 7 8 9 0",
+   "R: . , ' \" : ! ?   L: back", "Right: ( ) / ; @ # % & _ + = -", "Left: the same, backwards.", "Release Select: keep it.", ""},
+  {"#Two ways", "Hold Select, then type a letter:", "it gets its first accent.", "Or type a letter, keep its keys",
+   "held and press Select.", "#More accents", "Keep Select held and press", "B / A / R again.", "(The search ignores accents.)"},
+  {"#The sections", "A: open a section.", "L: the section read last,", "at the same place.", "B: back (to the article",
+   "before a link, or the search).", "START: bookmark the article.", "", ""},
+  {"Up/Down: scroll.", "Left/Right: a page.", "R: the first link, then next.", "L: the last link, then before.",
+   "A: follow the link.", "SELECT: the Summary.", "B: the sections.", "START: bookmark the article.", ""},
+  {"#Settings > Bookmarks", "A: open the article.", "Hold A + Up/Down: move it.", "START: delete it (asks first).",
+   "B: back.", "", "#Settings", "START+B on the search.", ""},
 };
 
 static char ed_names[WIKI_MAX_EDITIONS][20];
@@ -824,7 +846,7 @@ static void settings_row(const struct list *l, unsigned i, struct row *o) {
   } else if (i == 1) {
     fmt_s(o->text, "Bookmarks");
     fmt_u(o->right, nbms);
-  } else fmt_s(o->text, i == 2 ? "Random article" : "About");
+  } else fmt_s(o->text, i == 2 ? "Random article" : i == 3 ? "Controls" : "About");
 }
 
 static void bm_row(const struct list *l, unsigned i, struct row *o) {
@@ -888,7 +910,7 @@ static int bookmarks(void) {
 
 /* Settings: SET_ARTICLE (a random article is open), SET_EDITION (another fact file), SET_NONE. */
 static int settings(void) {
-  struct list l = {.title = "Settings", .count = 4, .exits = KEY_A | KEY_B, .screen = SCR_GW_MENU, .row = settings_row};
+  struct list l = {.title = "Settings", .count = 5, .exits = KEY_A | KEY_B, .screen = SCR_GW_MENU, .row = settings_row};
   for (;;) {
     if (list_run(&l) != KEY_A) return SET_NONE;
     if (l.sel == 0) {
@@ -907,8 +929,10 @@ static int settings(void) {
       STATS->randoms++;
       if (open_article(a)) return SET_ARTICLE;
       message("gbawiki", "The article could not be read.\n\nA: OK");
+    } else if (l.sel == 3) {
+      ui_pages(ctl_titles, ctl_lines, sizeof ctl_titles / sizeof ctl_titles[0], SCR_GW_CONTROLS);
     } else {
-      ui_pages(about_titles, about_lines, 3, SCR_GW_ABOUT);
+      ui_pages(about_titles, about_lines, 1, SCR_GW_ABOUT);
     }
   }
 }

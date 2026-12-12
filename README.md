@@ -33,7 +33,8 @@ changes it later.
   bookmarks it.
 - **Settings**: Fact file (choose another one, for example another
   language's Wikipedia), Bookmarks (A opens one, A held + Up / Down moves
-  it, START deletes it after asking), Random article, About.
+  it, START deletes it after asking), Random article, Controls (every key,
+  the search results first, then gbawriter's typing), About.
 - **Reading**: Up / Down scroll, Left / Right a page. R picks the first
   link on the screen, then the next; L the last, then the one before; A
   follows it. SELECT goes to the Summary. B closes the reader; L on the
