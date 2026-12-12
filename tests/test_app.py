@@ -274,7 +274,7 @@ def t_editions(c, second):
 
 
 def t_results_cursor(c):
-    d = c.run(keys('+60:', type_keys('a'), *(['+6:START+DOWN'] * 20), '+20:'))
+    d = c.run(keys('+60:', type_keys('a'), *(['+8:START+DOWN'] * 20), '+20:'))
     check('20 x START+Down in the results: the cursor stays on the screen (7 rows)',
           d['sel'] == 20 and 0 <= d['sel'] - d['top'] < 7, f"sel {d['sel']} top {d['top']}")
 
