@@ -114,6 +114,12 @@ Distance driven   7.73 km
   font code), or the small 5x7 font for more text on the screen; held
   sideways or upside down like gbareader.
 - **Settings** (SELECT): font, angle, edition in use, about.
+- **Display**: Mode 4 (256 colours) with two pages, as gbamp3, gbavideo and
+  gbatime: every screen is drawn on the hidden page and the pages swap in
+  VBlank, so a half-drawn screen is never shown. Never Mode 3 (one page,
+  drawn while shown: it flickers). The screen stays blanked until the
+  first finished page, so there is no black flash at start. A test checks
+  every refresh for half-drawn pictures and dark frames at start.
 - **SD cards**: SuperCard SD, EZ-Flash Omega, EverDrive GBA through gbaSD,
   FAT32 and exFAT. Read only: gbawiki writes nothing but its own small
   settings / history file.
