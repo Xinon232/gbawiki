@@ -26,7 +26,7 @@ HERE = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
 sys.path.insert(0, str(HERE))
 import build_wiki  # noqa: E402
 
-VERSION = '1.0'
+VERSION = '1.0.1'
 DUMP = 'https://dumps.wikimedia.org/{c}wiki/latest/{c}wiki-latest-pages-articles.xml.bz2'
 # (code, name): Wikipedias in scripts gbawiki's font has (Latin, Greek, Cyrillic)
 WIKIS = [
@@ -243,7 +243,14 @@ def app(smoke=None):
                     stopper.set()
                 made.append(label)
                 if delete.get() and not own_dump:
-                    dump.unlink(missing_ok=True)
+                    for _ in range(10):        # (Windows: a virus scanner may still hold the file a moment)
+                        try:
+                            dump.unlink(missing_ok=True)
+                            break
+                        except OSError:
+                            time.sleep(1)
+                    else:
+                        say(f'Could not delete {dump.name}; you can delete it yourself.')
                 q.append(('bar', (1, f'{tag}: done')))
             q.append(('done', f'Done: {", ".join(made)}.\n\nCopy the files from\n{out}\ninto the folder /gbawiki on your SD card '
                               '(make it if it is not there).'))

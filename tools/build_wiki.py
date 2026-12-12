@@ -529,17 +529,26 @@ def read_fraction():
 def pages(path):
     global _RAW
     ns = None
-    _RAW = open(path, 'rb')
-    f = bz2.open(_RAW) if str(path).endswith('.bz2') else _RAW
-    for ev, el in ET.iterparse(f, events=('end',)):
-        if ns is None:
-            ns = el.tag[:el.tag.index('}') + 1] if el.tag.startswith('{') else ''
-        if el.tag == ns + 'page':
-            if el.findtext(ns + 'ns') == '0':
-                red = el.find(ns + 'redirect')
-                yield (el.findtext(ns + 'title') or '', red.get('title') if red is not None else None,
-                       el.findtext(f'{ns}revision/{ns}text') or '')
-            el.clear()
+    raw = _RAW = open(path, 'rb')
+    f = bz2.open(raw) if str(path).endswith('.bz2') else raw
+    try:
+        for ev, el in ET.iterparse(f, events=('end',)):
+            if ns is None:
+                ns = el.tag[:el.tag.index('}') + 1] if el.tag.startswith('{') else ''
+            if el.tag == ns + 'page':
+                if el.findtext(ns + 'ns') == '0':
+                    red = el.find(ns + 'redirect')
+                    yield (el.findtext(ns + 'title') or '', red.get('title') if red is not None else None,
+                           el.findtext(f'{ns}revision/{ns}text') or '')
+                el.clear()
+    finally:
+        # Close the dump as soon as reading ends (also on a stop or --limit): on Windows an open
+        # file can't be deleted, and the builder app deletes the download when done.
+        if f is not raw:
+            f.close()
+        raw.close()
+        if _RAW is raw:
+            _RAW = None
 
 
 # ---------------------------------------------------------------- writing
@@ -651,16 +660,20 @@ def build(a, log=print, stop=lambda: False):
 
     def items():
         n = 0
-        for title, target, text in pages(a.dump):
-            if stop():
-                raise KeyboardInterrupt('cancelled')
-            if target is not None:
-                redirects.append((title, target))
-                continue
-            n += 1
-            if a.limit and n > a.limit:
-                return
-            yield title, text, a.intro
+        ps = pages(a.dump)
+        try:
+            for title, target, text in ps:
+                if stop():
+                    raise KeyboardInterrupt('cancelled')
+                if target is not None:
+                    redirects.append((title, target))
+                    continue
+                n += 1
+                if a.limit and n > a.limit:
+                    return
+                yield title, text, a.intro
+        finally:
+            ps.close()      # closes the dump file (see pages())
 
     redirects, titles, offsets = [], [], []
     global _POOL
