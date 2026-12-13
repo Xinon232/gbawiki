@@ -13,3 +13,9 @@ data is unchanged. gbamp3 uses only the glyph lookup and UTF-8 helpers
 gbavideo: copied unchanged from gbamp3 (player/vendor/superfw_font, the
 same files as above). gbavideo uses the glyph lookup and the UTF-8 helpers
 (app/src/font.c); the framebuffer routines are unused.
+
+gbawiki: copied from gbavideo; fonts.pack and reader-symbols.pack are
+SuperFW's full font pack and symbol pack, taken unchanged from gbawriter
+(res/, as carried in GBAVocab's references/gbawriter) so that Chinese,
+Japanese and Korean letters and symbols such as the euro sign show in
+articles. fonts-latin-greek-cyrillic.pack is no longer used by gbawiki.

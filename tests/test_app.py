@@ -206,6 +206,23 @@ def burst_pictures(d, below=0):
     return out
 
 
+def t_glyphs(c, shots=None):
+    """Letters the font lacks (minus sign, Chinese...) never draw the missing-letter box."""
+    aid = c.aid('0')
+    if aid is None:
+        check('glyphs: the article "0" in this edition', True, 'not in this edition, skipped')
+        return
+    t, links, secs = c.wiki.record(aid)
+    for i, sec in enumerate(secs):
+        raw = c.wiki.text(sec).decode('utf-8', 'replace')
+        if not sec[4] or not any(ord(ch) > 0x24f and not 0x370 <= ord(ch) <= 0x4ff for ch in raw):
+            continue
+        d = c.run(keys('+60:', open_article('zero'), *downs(secs, i), '+10:A', f'w{SCR["READER"]}:', '+20:', *(['+4:DOWN'] * 40), '+20:'),
+                  shots=shots and f'{shots}/s{i}')
+        check(f'"0", {sec[2]}: no missing-letter boxes drawn', d['screen'] == SCR['READER'] and d['section'] == i
+              and d['missing_glyphs'] == 0, f"screen {d['screen']} section {d['section']} missing {d['missing_glyphs']}")
+
+
 def t_display(c):
     from PIL import Image
     d = c.work / 'blackstart'
@@ -384,7 +401,7 @@ def t_fold(c):
               f"article {d['article']} want {c.aid(want)}")
 
 
-TESTS = dict(boot=lambda c: boot(c), search=t_search, cursor=t_results_cursor, fold=t_fold, reader=t_reader, links=t_links, display=t_display,
+TESTS = dict(boot=lambda c: boot(c), search=t_search, cursor=t_results_cursor, fold=t_fold, reader=t_reader, glyphs=t_glyphs, links=t_links, display=t_display,
              settings=t_settings, bookmarks=t_bookmarks, history=t_history, models=t_models)
 
 

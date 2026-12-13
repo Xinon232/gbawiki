@@ -1,4 +1,4 @@
-# gbawiki 1.4
+# gbawiki 1.5
 
 ## Instruction manual
 
@@ -43,6 +43,11 @@ Cyrillic alphabets, from the compact Simple English to the full English
 Wikipedia, each with its download size and roughly how much space it takes
 on the SD card. *Full articles* keeps every section; *Summary and Facts
 only* keeps just the start of each article and needs much less space.
+
+Articles show Latin, Greek and Cyrillic letters as well as Chinese,
+Japanese and Korean, in the same font as gbavocab. Words in scripts the
+font doesn't have (such as Arabic, Hebrew or Hindi) appear as "…", and a
+few symbols in plain form (a minus sign as -, an arrow as ->).
 
 The builder downloads over two connections and builds while it downloads.
 Simple English takes a few minutes; the big Wikipedias take hours and need
@@ -227,7 +232,7 @@ screen uses two pages, so it does not flicker while scrolling or typing.
 
 ## About / licence
 
-gbawiki 1.4 by halimj, halimj.itch.io. Article text: Wikipedia,
+gbawiki 1.5 by halimj, halimj.itch.io. Article text: Wikipedia,
 CC BY-SA 4.0; fact files you share fall under it too. Typing: gbawriter
 (GPL-3.0). SD card: gbaSD. Decompression: miniz (MIT). Font: SuperFW.
 gbawiki is free software under the GPL-3.0-or-later.

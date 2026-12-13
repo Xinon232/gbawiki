@@ -5,6 +5,7 @@
  * gbamp3's text.c: glyph lookups once per character into a column buffer,
  * then an ARM column blitter in IWRAM; the 5x7 label font (gbamp3's glyphs); folding. */
 #include "font.h"
+#include "stats.h"
 #include "screen.h"
 #include <string.h>
 #pragma GCC diagnostic push
@@ -21,10 +22,9 @@
 #include "hw.h"
 #include "fold_table.h"
 
-extern const unsigned char font_pack_latin[];
-static const uint32_t empty_pack[2] = {0x00014f46u, 8u};
-void *font_base_addr = (void *)font_pack_latin;
-void *reader_font_base_addr = (void *)empty_pack;
+extern const unsigned char font_pack_main[], font_pack_symbols[];
+void *font_base_addr = (void *)font_pack_main;
+void *reader_font_base_addr = (void *)font_pack_symbols;
 
 uint32_t utf8_next(const char **s) {
   const unsigned char *p = (const unsigned char *)*s;
@@ -50,6 +50,20 @@ static uint32_t display_code(uint32_t c) {
   if (c >= 0x2010 && c <= 0x2015) return '-';
   if (c == 0x00a0 || c == 0x2009 || c == 0x202f) return ' ';
   if (c == 0x2026) return '.';
+  if (c == 0x2212 || c == 0x2013 || c == 0x30fb) return '-';    /* minus sign, katakana middle dot */
+  if (c == 0x2022 || c == 0x2219) return 0xb7;                   /* bullets as a middle dot */
+  if (c == 0x2248 || c == 0x223c) return '~';
+  if (c == 0x2020 || c == 0x2021) return '+';                    /* dagger */
+  if (c == 0x2192) return '>';
+  if (c == 0x2190) return '<';
+  if (c == 0xff08) return '(';
+  if (c == 0xff09) return ')';
+  if (c == 0xff0c || c == 0x3001) return ',';
+  if (c == 0x3002) return '.';
+  if (c == 0x2044 || c == 0x2215) return '/';
+  if (c == 0x02bb || c == 0x02bc || c == 0x02bd || c == 0x02be || c == 0x02bf || c == 0x02b9 || c == 0x02c8 || c == 0x02ca) return '\'';
+  if (c == 0x02d0 || c == 0x02d1) return ':';
+  if (c == 0x2217) return '*';
   return c;
 }
 
@@ -67,7 +81,7 @@ static int glyph(uint32_t c, t_char_render_info *g) {
       return ascii[i].adv;
     }
   }
-  if (!lookup_chptr(c, g)) lookup_chptr(MISSING_CHAR, g);
+  if (!lookup_chptr(c, g)) { lookup_chptr(MISSING_CHAR, g); STATS->missing_glyphs++; }
   int a = (int)(g->char_width + g->spacing_cols);
   if (c >= 32 && c < 127 && g->nchars == 1 && a < 256) {
     ascii[c - 32].d = g->data[0];
@@ -76,6 +90,13 @@ static int glyph(uint32_t c, t_char_render_info *g) {
   }
   return a;
 }
+int txt_has(uint32_t c) {
+  c = display_code(c);
+  if (c >= 32 && c < 127) return 1;
+  t_char_render_info g;
+  return lookup_chptr(c, &g);
+}
+
 static unsigned reps(uint32_t c) { return c == 0x2026 ? 3 : 1; }   /* "..." as three dots */
 
 unsigned txt_advance(uint32_t c) {   /* gbawiki: one letter of txt_width */

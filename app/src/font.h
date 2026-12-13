@@ -10,6 +10,7 @@
 #define SMALL_HEIGHT 9     /* with the descenders of g j p q y */
 uint32_t utf8_next(const char **s);
 unsigned txt_width(const char *s);
+int txt_has(uint32_t c);           /* (gbawiki) whether the font can draw it */
 unsigned txt_advance(uint32_t c);   /* (gbawiki) the advance of one letter in txt_width */
 /* Draws s from screen x with its first `skip` columns left out, clipped to
  * [x0, x1); txt_draw writes the text's pixels only, txt_draw_bg the whole
