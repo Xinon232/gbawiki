@@ -33,8 +33,8 @@ struct wiki_hit {
   uint8_t redirect;
   char title[HIT_TITLE];         /* (cut at a letter when longer) */
 };
-/* A place in the index: sector << 16 | entry number in it. */
-typedef uint32_t wiki_pos;
+/* A place in the index: sector << 16 | entry number in it (64-bit: English has over 65536 sectors). */
+typedef uint64_t wiki_pos;
 /* The folded search key of s, as the builder's fold(): no accents, lower case, letters and
  * digits only (fold 2; s of symbols only and fold 1: single spaces kept). */
 void wiki_fold(const char *s, char *out, unsigned max);

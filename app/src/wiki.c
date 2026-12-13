@@ -260,10 +260,10 @@ int wiki_seek(const char *q, wiki_pos *pos) {
     if (!load_sector(s)) return 0;
     unsigned i = 0, k = 0;
     while (parse(i, &e, &nx)) {
-      if (key_cmp(&e, q) >= 0) { *pos = s << 16 | k; return 1; }
+      if (key_cmp(&e, q) >= 0) { *pos = (wiki_pos)s << 16 | k; return 1; }
       i = nx; k++;
     }
-    if (++s >= wiki.sectors) { *pos = s << 16; return 1; }   /* (past the end) */
+    if (++s >= wiki.sectors) { *pos = (wiki_pos)s << 16; return 1; }   /* (past the end) */
   }
 }
 
@@ -280,7 +280,7 @@ static void hit_of(const struct entry *e, struct wiki_hit *h) {
 }
 
 unsigned wiki_list(wiki_pos pos, struct wiki_hit *out, unsigned max, wiki_pos *next) {
-  uint32_t s = pos >> 16, k = pos & 0xFFFFu;
+  uint32_t s = (uint32_t)(pos >> 16), k = (uint32_t)(pos & 0xFFFFu);
   unsigned n = 0;
   struct entry e;
   while (n < max && s < wiki.sectors) {
@@ -289,7 +289,7 @@ unsigned wiki_list(wiki_pos pos, struct wiki_hit *out, unsigned max, wiki_pos *n
     int any = 0;
     while (parse(i, &e, &nx)) {
       if (j >= k) {
-        if (n >= max) { *next = s << 16 | j; return n; }
+        if (n >= max) { *next = (wiki_pos)s << 16 | j; return n; }
         hit_of(&e, &out[n++]);
       }
       any = 1;
@@ -298,7 +298,7 @@ unsigned wiki_list(wiki_pos pos, struct wiki_hit *out, unsigned max, wiki_pos *n
     (void)any;
     s++; k = 0;
   }
-  *next = s << 16 | k;
+  *next = (wiki_pos)s << 16 | k;
   return n;
 }
 
@@ -308,7 +308,7 @@ int wiki_find(const char *title, uint32_t *article) {
   wiki_pos p;
   if (!wiki_seek(q, &p)) return 0;
   /* the first entry with exactly this key; among several (same key), the one titled exactly so */
-  uint32_t s = p >> 16, k = p & 0xFFFFu;
+  uint32_t s = (uint32_t)(p >> 16), k = (uint32_t)(p & 0xFFFFu);
   int found = 0;
   for (unsigned tries = 0; tries < 8 && s < wiki.sectors; ) {
     if (!load_sector(s)) return found;
