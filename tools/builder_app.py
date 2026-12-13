@@ -27,7 +27,7 @@ HERE = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
 sys.path.insert(0, str(HERE))
 import build_wiki  # noqa: E402
 
-VERSION = '1.1.1'
+VERSION = '1.1.2'
 # The multistream dump (the same articles, in small independent bz2 streams) and its index: the workers
 # unpack the streams in parallel, and the build reads the dump while it downloads.
 DUMP = 'https://dumps.wikimedia.org/{c}wiki/latest/{c}wiki-latest-pages-articles-multistream.xml.bz2'
@@ -381,7 +381,7 @@ def app(smoke=None):
     def run(jobs):
         """jobs: [(code, name, dump path or None)]"""
         out = Path(folder.get())
-        made = []
+        made, copy = [], []
         try:
             out.mkdir(parents=True, exist_ok=True)
             for k, (code, name, own_dump) in enumerate(jobs):
@@ -431,14 +431,17 @@ def app(smoke=None):
                 threading.Thread(target=watch, daemon=True).start()
                 try:
                     if dl is not None:
-                        build_one(dl.part, out, fname, label, intro.get(), say, lambda: state['stop'], index=index,
-                                  ready=dl.wait, size=dl.total)
+                        files = build_one(dl.part, out, fname, label, intro.get(), say, lambda: state['stop'],
+                                          index=index, ready=dl.wait, size=dl.total)
                         dl.join(lambda: state['stop'])
                     else:
-                        build_one(dump, out, fname, label, intro.get(), say, lambda: state['stop'], index=index)
+                        files = build_one(dump, out, fname, label, intro.get(), say, lambda: state['stop'], index=index)
                 finally:
                     stopper.set()
                 made.append(label)
+                dats = sorted(f.name for f in files if f.suffix == '.dat')
+                copy.append(f'{fname}.inf, {fname}.idx, {fname}.art, {fname}.blk and '
+                            + (dats[0] if len(dats) == 1 else f'{dats[0]} to {dats[-1]} ({len(dats)} files)'))
                 if dl is not None:
                     dl.finish(keep=not delete.get())
                 elif delete.get() and not own_dump:
@@ -446,8 +449,9 @@ def app(smoke=None):
                 if delete.get() and not own_dump and index is not None:
                     remove(index, say)
                 q.append(('bar', (1, f'{tag}: done')))
-            q.append(('done', f'Done: {", ".join(made)}.\n\nCopy the files from\n{out}\ninto the folder /gbawiki on your SD card '
-                              '(make it if it is not there).'))
+            q.append(('done', f'Done: {", ".join(made)}.\n\nCopy these files from\n{out}\ninto the folder /gbawiki on your SD card '
+                              '(make it if it is not there):\n\n' + '\n'.join(copy)
+                              + '\n\nWindows hides the .inf ending: NAME.inf shows as NAME with a gear icon. Copy it too.'))
         except KeyboardInterrupt:
             say('Cancelled.')
             q.append(('done', None))

@@ -871,7 +871,9 @@ def build(a, log=print, stop=lambda: False):
     inf = inf.ljust(SECTOR, b'\0') + zdict
     (out / f'{a.name}.inf').write_bytes(inf)
     FINISHING = False
-    files = sorted(out.glob(f'{a.name}*'))
+    # only the fact file's own files (not a download in the same folder: enwiki-latest-pages-...)
+    files = sorted(f for f in out.iterdir() if f.name in {f'{a.name}{e}' for e in ('.inf', '.idx', '.art', '.blk')}
+                   or re.fullmatch(re.escape(a.name) + r'-\d{3}\.dat', f.name))
     total = sum(f.stat().st_size for f in files)
     log(f'{len(titles)} articles, {nred} redirects, {len(blocks.table)} blocks: text {blocks.raw / 1e6:.1f} MB -> '
           f'{blocks.packed / 1e6:.1f} MB ({blocks.packed / max(blocks.raw, 1) * 100:.0f} %), all files '
