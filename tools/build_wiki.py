@@ -589,10 +589,13 @@ _POOL = None   # the worker processes of the build running (the builder app stop
 
 
 _MS = None    # [bytes done, bytes in all] of a multistream build
+FINISHING = False   # True while the search index is made (after every article is read)
 
 
 def read_fraction():
     """How much of the dump the running build has read (0..1)."""
+    if FINISHING:
+        return 1.0
     if _MS:
         return _MS[0] / max(1, _MS[1])
     try:
@@ -744,6 +747,8 @@ def build(a, log=print, stop=lambda: False):
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
+    global FINISHING
+    FINISHING = False
 
     jobs = max(1, a.jobs)
     index = getattr(a, 'index', None)
@@ -843,6 +848,9 @@ def build(a, log=print, stop=lambda: False):
         _MS = None
     zdict = blocks.zdict or b''
 
+    FINISHING = True
+    log(f'  every article read: {len(titles)} articles. Making the search index of {len(titles)} titles and '
+        f'{len(redirects)} redirects (no progress shown; English takes about 15 minutes, more with little memory)...')
     ids = {t: i for i, t in enumerate(titles)}
     entries = [(fold(t), t, i, False) for i, t in enumerate(titles)]
     nred = 0
@@ -862,6 +870,7 @@ def build(a, log=print, stop=lambda: False):
     inf = inf.ljust(60, b'\0') + struct.pack('<I', FOLD) + bytes([len(label)]) + label
     inf = inf.ljust(SECTOR, b'\0') + zdict
     (out / f'{a.name}.inf').write_bytes(inf)
+    FINISHING = False
     files = sorted(out.glob(f'{a.name}*'))
     total = sum(f.stat().st_size for f in files)
     log(f'{len(titles)} articles, {nred} redirects, {len(blocks.table)} blocks: text {blocks.raw / 1e6:.1f} MB -> '

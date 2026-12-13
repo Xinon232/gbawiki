@@ -27,7 +27,7 @@ HERE = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
 sys.path.insert(0, str(HERE))
 import build_wiki  # noqa: E402
 
-VERSION = '1.1'
+VERSION = '1.1.1'
 # The multistream dump (the same articles, in small independent bz2 streams) and its index: the workers
 # unpack the streams in parallel, and the build reads the dump while it downloads.
 DUMP = 'https://dumps.wikimedia.org/{c}wiki/latest/{c}wiki-latest-pages-articles-multistream.xml.bz2'
@@ -422,6 +422,8 @@ def app(smoke=None):
                             got = dl.have()
                             text = (f'{tag}: downloading {gb(got)} of {gb(dl.total)} ({gb(got / max(1, el))}/s), '
                                     f'built {f * 100:.0f} %')
+                        elif build_wiki.FINISHING:
+                            text = f'{tag}: every article read; making the search index (this takes a while)...'
                         else:
                             text = f'{tag}: building, {f * 100:.0f} % {left}'
                         q.append(('bar', (f, text)))
