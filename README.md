@@ -33,18 +33,24 @@ changes it later.
   bookmarks it.
 - **Settings**: Bookmarks (A opens one, A held + Up / Down moves it, START
   deletes it after asking), History (the last 100 articles you opened,
-  newest on top; A opens one), Random article, Controls (every key, the
+  newest on top; A opens one), Random article, Reading (Scrolling or
+  Pages), Controls (every key, the
   search results first, then gbawriter's typing), Fact file (choose another
   one, for example another language's Wikipedia), About.
 - **Saved on the card** (in `/gbawiki`): `GBAWIKI.SYS` (the fact file you
-  chose), and per fact file `NAME.bmk` (bookmarks, plain text) and
+  chose and the reading mode), and per fact file `NAME.bmk` (bookmarks, plain text) and
   `NAME.hst` (history).
-- **Reading**: Up / Down scroll, Left / Right a page. R picks the first
+- **Reading**: Up / Down scroll, Left / Right a screen. With *Settings >
+  Reading: Pages* only Left / Right turn the pages (Up / Down do nothing).
+  In both modes R picks the first
   link on the screen, then the next; L the last, then the one before; A
   follows it. B closes the reader; L on the sections opens it again at
   the same place.
 - **SELECT** in an article (sections or reading) opens Settings; B there
   comes back to the same place.
+- **Sleep**: L+R together turns the screen off and stops the GBA (almost
+  no power) everywhere but on the search (L and R type there). Hold START
+  for 1 second to wake up; the START that wakes does nothing else.
 
 ## Making an edition
 

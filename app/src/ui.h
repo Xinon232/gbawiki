@@ -38,6 +38,8 @@ struct list {
   const char *empty;              /* lines shown when count is 0 ('\n' separated) */
 };
 unsigned list_run(struct list *l);
+/* L+R: the screen off, the GBA stopped (BIOS Stop) until START is held 1 s (gbamp3's lock) */
+void ui_sleep(void);
 void list_draw(struct list *l);
 
 void ui_wait_frame(void);   /* (gbawiki) presents, then waits for the next refresh */

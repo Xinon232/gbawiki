@@ -111,5 +111,5 @@ and punctuation do not matter when searching.
 
 ## Files gbawiki writes
 
-- `/gbawiki/GBAWIKI.SYS`: the name of the fact file chosen last.
+- `/gbawiki/GBAWIKI.SYS`: the name of the fact file chosen last, a 0 byte, then the reading mode (1 = Pages; missing or 0 = Scrolling).
 - `/gbawiki/NAME.bmk`: the bookmarks of fact file NAME, one title a line (UTF-8).

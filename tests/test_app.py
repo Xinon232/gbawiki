@@ -286,11 +286,11 @@ def t_settings(c):
           d['randoms'] == 1 and d['screen'] in (SCR['ARTICLE'], SCR['READER']), f"randoms {d['randoms']} screen {d['screen']}")
     d = c.run(keys('+60:START+SELECT', '+60:'))
     check('START+SELECT on the search: no Settings (only START+B)', d['screen'] == SCR['SEARCH'], f"screen {d['screen']}")
-    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+8:DOWN', '+8:DOWN', '+10:A', f'w{SCR["CONTROLS"]}:', '+20:RIGHT', '+20:'))
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+10:A', f'w{SCR["CONTROLS"]}:', '+20:RIGHT', '+20:'))
     check('Settings > Controls (the search results first, then gbawriter\'s typing)', d['screen'] == SCR['CONTROLS'], f"screen {d['screen']}")
-    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+10:A', f'w{SCR["ABOUT"]}:', '+20:'))
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+10:A', f'w{SCR["ABOUT"]}:', '+20:'))
     check('Settings > About', d['screen'] == SCR['ABOUT'], f"screen {d['screen']}")
-    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+10:A', '+30:'))
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+10:A', '+30:'))
     check('one fact file: Fact file says so', d['screen'] == SCR['MESSAGE'] and d['editions_switched'] == 0, f"screen {d['screen']}")
 
 
@@ -307,12 +307,116 @@ def t_editions(c, second):
     check('next start: the chosen one again, without asking (GBAWIKI.SYS)', d['screen'] == SCR['SEARCH'] and d['articles'] == sw.articles,
           f"screen {d['screen']} articles {d['articles']}")
     other = 1 - pick
-    d = c.run(keys('+90:START+B', f'w{SETTINGS}:', '+20:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+10:A', f'w{SCR["EDITION"]}:', '+20:' + ('DOWN' if other > pick else 'UP'), '+10:A',
+    d = c.run(keys('+90:START+B', f'w{SETTINGS}:', '+20:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+10:A', f'w{SCR["EDITION"]}:', '+20:' + ('DOWN' if other > pick else 'UP'), '+10:A',
                    f'w{SCR["SEARCH"]}:', '+30:'), img=img)
     check('Settings > Fact file switches to the other one', d['articles'] == c.wiki.articles and d['editions_switched'] == 1,
           f"articles {d['articles']} switched {d['editions_switched']}")
     d = c.run('+90:', img=img)
     check('and it is kept for the next start', d['articles'] == c.wiki.articles, f"articles {d['articles']}")
+
+
+ROWS = 9                                     # READ_ROWS: lines on a reader screen
+TOGGLE = ['+10:SELECT', f'w{SETTINGS}:', '+20:DOWN', '+8:DOWN', '+8:DOWN', '+10:A', '+20:B', f'w{SCR["READER"]}:', '+20:']
+
+
+def t_pages(c):
+    """Settings > Reading: Pages (Left / Right turn READ_ROWS lines, Up / Down nothing, B the sections),
+    switched while reading in both directions, kept on the card (GBAWIKI.SYS)."""
+    img = c.work / 'card-pages.img'
+    common.make_card(img, c.work, editions=[(c.edition, c.name)], fs='exfat')
+    t, links, secs = c.wiki.record(c.aid('ABBA'))
+    big = max(range(len(secs)), key=lambda i: secs[i][4])
+    sec = keys('+60:', open_article('abba'), *downs(secs, big), '+10:A', f'w{SCR["READER"]}:', '+20:')
+    d = c.run(keys(sec, *(['+10:DOWN'] * 5), '+20:'), img=img)
+    lines = d['lines']
+    check(f'default: scrolling (Down x5: line 5 of {lines})', d['page_mode'] == 0 and d['line_top'] == 5 and lines > 3 * ROWS,
+          f"mode {d['page_mode']} top {d['line_top']} lines {lines}")
+    # scrolling -> pages while reading: the same place, then pages from there
+    d = c.run(keys(sec, *(['+10:DOWN'] * 5), *TOGGLE), img=img)
+    check('scrolling at line 5, SELECT > Reading: Pages, B: back at line 5 in page mode',
+          d['screen'] == SCR['READER'] and d['page_mode'] == 1 and d['line_top'] == 5 and d['mode_switches'] == 1,
+          f"screen {d['screen']} mode {d['page_mode']} top {d['line_top']} switches {d['mode_switches']}")
+    sys = common.card_read(img, '/gbawiki/GBAWIKI.SYS', c.work)
+    check('the mode is saved in GBAWIKI.SYS (name, 0, 1)', sys == c.name.encode() + b'\0\1', repr(sys))
+    # (the card now starts in page mode)
+    d = c.run(keys(sec, '+10:RIGHT', '+10:RIGHT', '+10:LEFT', '+20:'), img=img)
+    check('next start: page mode kept; Right, Right, Left: page 2 (line 9)',
+          d['page_mode'] == 1 and d['line_top'] == ROWS and d['page_turns'] == 3, f"mode {d['page_mode']} top {d['line_top']} turns {d['page_turns']}")
+    d = c.run(keys(sec, '+10:RIGHT', '+10:UP', '+10:DOWN', '+10:DOWN', '+20:'), img=img)
+    check('pages: Up / Down do nothing', d['line_top'] == ROWS and d['page_turns'] == 1, f"top {d['line_top']} turns {d['page_turns']}")
+    d = c.run(keys(sec, '+10:LEFT', '+10:LEFT', '+20:'), img=img)
+    check('pages: Left on the first page stays there', d['line_top'] == 0 and d['page_turns'] == 0 and d['screen'] == SCR['READER'],
+          f"top {d['line_top']} screen {d['screen']}")
+    n = (lines + ROWS - 1) // ROWS
+    last = (n - 1) * ROWS
+    d = c.run(keys(sec, *(['+8:RIGHT'] * (n + 3)), '+20:'), img=img)
+    check(f'pages: Right to the end stops on the last page (line {last} of {lines}), no empty page',
+          d['line_top'] == last and d['page_turns'] == n - 1, f"top {d['line_top']} turns {d['page_turns']}")
+    d = c.run(keys(sec, '+10:RIGHT', '+10:B', f'w{SCR["ARTICLE"]}:', '+20:L', f'w{SCR["READER"]}:', '+20:'), img=img)
+    check('pages: B goes to the sections; L there opens the same page again', d['screen'] == SCR['READER'] and d['line_top'] == ROWS,
+          f"screen {d['screen']} top {d['line_top']}")
+    d = c.run(keys(sec, '+10:RIGHT', '+10:SELECT', f'w{SETTINGS}:', '+20:B', f'w{SCR["READER"]}:', '+20:'), img=img)
+    check('pages: SELECT opens Settings, B comes back to the same page', d['screen'] == SCR['READER'] and d['line_top'] == ROWS and d['page_mode'] == 1,
+          f"screen {d['screen']} top {d['line_top']}")
+    # pages -> scrolling while reading: from a middle page, and from a last page that is not full
+    d = c.run(keys(sec, '+10:RIGHT', *TOGGLE, '+10:DOWN', '+20:'), img=img)
+    check('pages at line 9, SELECT > Reading: Scrolling, B, Down: line 10',
+          d['page_mode'] == 0 and d['line_top'] == ROWS + 1 and d['screen'] == SCR['READER'], f"mode {d['page_mode']} top {d['line_top']}")
+    d = c.run(keys(sec, *TOGGLE, *(['+8:RIGHT'] * (n + 3)), *TOGGLE, '+20:'), img=img)
+    maxtop = lines - ROWS
+    check('scrolling -> pages -> to the last page -> scrolling: still on that page (nothing jumps)',
+          d['page_mode'] == 0 and d['line_top'] == last, f"mode {d['page_mode']} top {d['line_top']} last {last}")
+    d2 = c.run(keys(sec, *TOGGLE, *(['+8:RIGHT'] * (n + 3)), *TOGGLE, '+10:DOWN', '+20:'), img=img)
+    d3 = c.run(keys(sec, *TOGGLE, *(['+8:RIGHT'] * (n + 3)), *TOGGLE, '+10:UP', '+20:'), img=img)
+    check(f'... then Down stays at the end (line {maxtop}), Up scrolls back from there',
+          d2['line_top'] == maxtop and d3['line_top'] == maxtop - 1, f"down {d2['line_top']} up {d3['line_top']} (end {maxtop})")
+    d = c.run(keys(sec, *TOGGLE, *(['+8:RIGHT'] * (n + 3)), *TOGGLE, '+10:LEFT', '+20:'), img=img)
+    check('... and Left scrolls back a screen from the end', d['line_top'] == maxtop - (ROWS - 1), f"top {d['line_top']}")
+    # links in page mode
+    p = pick_article(c)
+    if p:
+        title, aid, _ = p
+        d = c.run(keys('+60:', *TOGGLE[:0], open_article(title), '+10:A', f'w{SCR["READER"]}:', *TOGGLE, '+20:R', '+20:A', '+60:'), img=img)
+        check(f'pages: R picks a link ({title}), A follows it', d['page_mode'] == 1 and d['links_followed'] == 1 and d['article'] != aid,
+              f"mode {d['page_mode']} followed {d['links_followed']} article {d['article']}")
+
+
+def t_sleep(c):
+    img = c.card()
+    t, links, secs = c.wiki.record(c.aid('ABBA'))
+    big = max(range(len(secs)), key=lambda i: secs[i][4])
+    sec = keys('+60:', open_article('abba'), *downs(secs, big), '+10:A', f'w{SCR["READER"]}:', *(['+10:DOWN'] * 3), '+20:')
+    shots = c.work / 'shots-sleep'
+    d = c.run(keys(sec, '+1:SHOT:1', '+10:L+R:4', '+40:SHOT:1', '+20:START:30', '+40:SHOT:1', '+40:START:70', '+0:START:4', '+40:SHOT:1', '+20:'),
+              img=img, shots=shots)
+    sh = sorted(shots.glob('*.ppm'))
+    from PIL import Image
+    pics = [Image.open(f).convert('RGB') for f in sh]
+    blank = [len(set(p.getdata())) == 1 for p in pics[1:3]]
+    same = len(pics) == 4 and list(pics[0].getdata()) == list(pics[3].getdata())
+    check('reading: L+R sleeps (screen off, Stop); START 0.5 s sleeps on; START 1 s wakes on the same screen',
+          d['stop_calls'] == 2 and d['wakes'] == 1 and d['stopped_frames'] >= 60 and all(blank) and same and d['screen'] == SCR['READER'] and d['line_top'] == 3,
+          f"Stop {d['stop_calls']} wakes {d['wakes']} stopped {d['stopped_frames']} blank {blank} same {same} screen {d['screen']} top {d['line_top']}")
+    check('the START that wakes (and a START right after) does not bookmark', d['bookmarked'] == 0, f"bookmarked {d['bookmarked']}")
+    d = c.run(keys(sec, '+10:L+R:4', '+40:START:70', '+130:START', '+30:'), img=img)
+    check('after the wake, START works again (bookmark)', d['bookmarked'] == 1 and d['wakes'] == 1, f"bookmarked {d['bookmarked']}")
+    d = c.run(keys(sec, '+10:L:3', '+0:L+R:4', '+40:START:70', '+40:'), img=img)
+    check('L first, then R with it: sleep, and no link stays picked by that L', d['stop_calls'] == 1 and d['link_sel'] == 0xFFFF,
+          f"Stop {d['stop_calls']} link {d['link_sel']}")
+    d = c.run(keys('+60:', open_article('abba'), '+20:L+R:4', '+40:START:70', '+0:START:4', '+40:'), img=img)
+    check('sections: L+R sleeps, START 1 s wakes on the sections (no bookmark)',
+          d['stop_calls'] == 1 and d['wakes'] == 1 and d['screen'] == SCR['ARTICLE'] and d['bookmarked'] == 0,
+          f"Stop {d['stop_calls']} screen {d['screen']} bookmarked {d['bookmarked']}")
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:L+R:4', '+40:START:70', '+40:'), img=img)
+    check('Settings: L+R sleeps and wakes there', d['stop_calls'] == 1 and d['screen'] == SETTINGS, f"Stop {d['stop_calls']} screen {d['screen']}")
+    d = c.run(keys('+60:', type_keys('ab'), '+20:L+R:4', '+60:'), img=img)
+    check('search: L+R does not sleep (L and R type there)', d['stop_calls'] == 0 and d['screen'] == SCR['SEARCH'],
+          f"Stop {d['stop_calls']} screen {d['screen']}")
+    pages = c.work / 'card-pages.img'
+    if pages.exists():
+        d = c.run(keys(sec.replace(';'.join(['+10:DOWN'] * 3), '+10:RIGHT'), '+10:L+R:4', '+40:START:70', '+0:RIGHT:4', '+40:'), img=pages)
+        check('page mode: sleep and wake on the same page; Right right after the wake is ignored',
+              d['stop_calls'] == 1 and d['line_top'] == ROWS and d['page_mode'] == 1, f"Stop {d['stop_calls']} top {d['line_top']} mode {d['page_mode']}")
 
 
 def t_results_cursor(c):
@@ -421,7 +525,7 @@ def t_fold(c):
               f"article {d['article']} want {c.aid(want)}")
 
 
-TESTS = dict(boot=lambda c: boot(c), search=t_search, cursor=t_results_cursor, fold=t_fold, reader=t_reader, glyphs=t_glyphs, arabic=t_arabic, links=t_links, display=t_display,
+TESTS = dict(boot=lambda c: boot(c), pages=t_pages, sleep=t_sleep, search=t_search, cursor=t_results_cursor, fold=t_fold, reader=t_reader, glyphs=t_glyphs, arabic=t_arabic, links=t_links, display=t_display,
              settings=t_settings, bookmarks=t_bookmarks, history=t_history, models=t_models)
 
 

@@ -310,7 +310,8 @@ int ui_pages(const char *const *titles, const char *const (*lines)[9], unsigned 
   unsigned pg = 0;
   input_reset();
   for (;;) {
-    char num[8] = {(char)('1' + pg), '/', (char)('0' + pages), 0};
+    char num[16];
+    fmt_u(fmt_s(fmt_u(num, pg + 1), "/"), pages);
     ui_header(titles[pg], num);
     ui_fill(0, ROW_Y, 240, 160 - ROW_Y, C_WHITE);
     for (unsigned i = 0; i < 9; i++) {
@@ -336,3 +337,48 @@ int ui_pages(const char *const *titles, const char *const (*lines)[9], unsigned 
 
 char *fmt_ms_time(char *o, uint32_t ms) { return fmt_time(o, ms / 1000u); }
 
+
+/* ---- sleep (gbamp3's player_sleep) ---- */
+IWRAM_CODE static void key_irq(void) {
+  R16(REG_IF) = 0x1000;
+  R16(BIOS_IF) |= 0x1000;
+}
+
+void ui_sleep(void) {
+  volatile struct gbv_stats *s = STATS;
+  unsigned scr = s->screen;
+  s->screen = SCR_SLEEP;
+  R16(REG_IME) = 0;
+  unsigned ie = R16(REG_IE), disp = R16(REG_DISPCNT), snd = R16(REG_SOUNDCNT_X);
+  uint32_t handler = R32(IRQ_VECTOR);
+  R16(REG_DISPCNT) = (uint16_t)(disp | 0x80);      /* display blank, sound circuit off */
+  R16(REG_SOUNDCNT_X) = 0;
+  R32(IRQ_VECTOR) = (uint32_t)key_irq;
+  R16(REG_KEYCNT) = 0x4008;                       /* keypad interrupt: START */
+  R16(REG_IF) = 0xFFFF;
+  R16(REG_IE) = 0x1000;
+  for (;;) {
+    s->sleeps++;
+    R16(REG_IME) = 1;
+    /* Stop ends on the START interrupt; anything else stops again. */
+    do {
+      __asm__ volatile("swi 0x03" ::: "r0", "r1", "r2", "r3", "memory");
+    } while (R16(REG_KEYINPUT) & KEY_START);
+    R16(REG_IME) = 0;                              /* START must stay down 1 s (the screen still off) */
+    uint32_t t = cycles();
+    while (!(R16(REG_KEYINPUT) & KEY_START) && cycles() - t < 60u * CYCLES_PER_REFRESH) {}
+    if (!(R16(REG_KEYINPUT) & KEY_START)) break;
+    R16(REG_IF) = 0x1000;
+  }
+  R16(REG_KEYCNT) = 0;
+  R16(REG_IF) = 0xFFFF;
+  R32(IRQ_VECTOR) = handler;
+  R16(REG_IE) = (uint16_t)ie;
+  R16(REG_SOUNDCNT_X) = (uint16_t)snd;
+  R16(REG_DISPCNT) = (uint16_t)disp;
+  R16(REG_IME) = 1;
+  s->wakes++;
+  s->screen = scr;
+  input_reset();
+  input_guard();
+}

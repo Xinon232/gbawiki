@@ -1,4 +1,4 @@
-# gbawiki 1.9
+# gbawiki 2.0
 
 ## Instruction manual
 
@@ -142,14 +142,20 @@ External links are left out.
 
 | Keys | |
 |---|---|
-| Up / Down | scroll |
-| Left / Right | a page |
+| Up / Down | scroll (Pages: nothing) |
+| Left / Right | a screen (Pages: the page before / the next page) |
 | R | the first link on the screen, then the next |
 | L | the last link on the screen, then the one before |
 | A | follow the highlighted link |
 | START | bookmark the article |
 | SELECT | Settings (B there comes back to the same place) |
 | B | back to the sections |
+
+**Scrolling or pages.** *Settings > Reading* switches between Scrolling (the
+default) and Pages. With Pages, only Left and Right move: one full page
+back or on, from where you are. You can switch in the middle of a section:
+Settings opens with SELECT, and B brings you back to the same place in the
+new mode. The choice is kept on the card.
 
 Links are blue and underlined. R and L only pick links that are on the
 screen. Following a link opens that article; B on its sections comes back
@@ -196,7 +202,8 @@ START+B on the search opens Settings, and so does SELECT in an article
 | Bookmarks | your bookmarks (their number on the right) |
 | History | the last 100 articles (their number on the right) |
 | Random article | opens any article |
-| Controls | every key, on nine pages (Left / Right turn them) |
+| Reading | Scrolling or Pages; A switches |
+| Controls | every key, on ten pages (Left / Right turn them) |
 | Fact file | the one open; A chooses another one |
 | About | version, credits, halimj.itch.io |
 
@@ -208,13 +215,21 @@ article instead; choosing another fact file goes to the search.
 
 gbawiki only writes into `/gbawiki` and never changes a fact file:
 
-- `GBAWIKI.SYS`: the fact file you chose last.
+- `GBAWIKI.SYS`: the fact file you chose last and the reading mode.
 - `NAME.bmk`: the bookmarks of fact file NAME, one title per line (plain
   text, you can edit it on a computer).
 - `NAME.hst`: the history of fact file NAME.
 
 A fact file built again (a newer Wikipedia) keeps its bookmarks, because
 they are stored by title; its history starts empty.
+
+## Sleep
+
+Press **L+R** together to sleep: the screen goes off and the GBA uses almost
+no power. Hold **START for 1 second** to wake up, back where you were; a
+shorter press lets it sleep on. The START that wakes it does nothing else,
+and all keys are ignored until you have let go of them. Sleep works
+everywhere except on the search screen, where L and R type.
 
 ## Messages
 
@@ -234,7 +249,7 @@ screen uses two pages, so it does not flicker while scrolling or typing.
 
 ## About / licence
 
-gbawiki 1.9 by halimj, halimj.itch.io. Article text: Wikipedia,
+gbawiki 2.0 by halimj, halimj.itch.io. Article text: Wikipedia,
 CC BY-SA 4.0; fact files you share fall under it too. Typing: gbawriter
 (GPL-3.0). SD card: gbaSD. Decompression: miniz (MIT). Font: SuperFW;
 Arabic: Ghoulam by Imad AlFil (CC BY 4.0).

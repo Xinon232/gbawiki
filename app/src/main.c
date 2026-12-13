@@ -19,7 +19,7 @@
 #include "wiki.h"
 #include "writer_glue.h"
 
-#define VERSION "1.9"
+#define VERSION "2.0"
 #define C_LINK RGB15(0, 6, 20)        /* link text */
 #define C_ULINE RGB15(16, 22, 31)     /* its underline */
 #define C_LABEL RGB15(12, 12, 12)     /* Facts labels */
@@ -40,6 +40,7 @@ static uint64_t rec_pos, links_pos;
 static unsigned nlinks;
 static char art_title[256];
 static int last_sec = -1;                /* the section L opens again */
+static int page_mode;                     /* Settings, Reading: 1 pages (Left / Right), 0 scrolling */
 
 static int rd(uint64_t *p, void *d, uint32_t n) {
   if (wiki_read(*p, d, n) != WE_OK) return 0;
@@ -608,12 +609,13 @@ static int settings_from_article(void) {
 /* The article's sections; returns GO_SEARCH or GO_READER (a section open). */
 static int article(int sel) {
   struct list l = {.title = art_title, .count = nsecs, .sel = sel < 0 ? 0 : (unsigned)sel,
-                   .exits = KEY_A | KEY_B | KEY_L | KEY_START | KEY_SELECT, .screen = SCR_ARTICLE, .row = sec_row,
+                   .exits = KEY_A | KEY_B | KEY_L | KEY_START | KEY_SELECT, .lock = 1, .screen = SCR_ARTICLE, .row = sec_row,
                    .empty = "This article has no text."};
   STATS->article = cur_art;
   unsigned k;
   for (;;) {                                       /* SELECT: Settings; B there comes back to this list */
     k = list_run(&l);
+    if (k == LIST_LOCK) { ui_sleep(); continue; }
     if (k != KEY_SELECT) break;
     int g = settings_from_article();
     if (g >= 0) return g;
@@ -658,20 +660,39 @@ static int follow_link(void) {
 /* The reader; returns GO_ARTICLE (its sections) or after a link GO_ARTICLE of the new article. */
 static int reader(void) {
   input_reset();
+  STATS->page_mode = (uint32_t)page_mode;
+  int lr_sel = link_sel;
   draw_reader();
   uint32_t rep[4] = {0};
+  unsigned armed = 0;                        /* keys whose press counted: only they repeat when held */
   for (;;) {
     ui_wait_frame();
     unsigned p = input_frame(), h = input_held;
     int moved = 0;
+    if ((h & (KEY_L | KEY_R)) == (KEY_L | KEY_R) && (p & (KEY_L | KEY_R))) {   /* L+R: sleep */
+      link_sel = lr_sel;                     /* (the L or R pressed first picked no link) */
+      ui_sleep();
+      armed = 0;
+      draw_reader();
+      continue;
+    }
+    if (!(h & (KEY_L | KEY_R))) lr_sel = link_sel;
     static const unsigned keys[4] = {KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT};
-    for (unsigned j = 0; j < 4; j++) {
+    armed &= h;
+    for (unsigned j = page_mode ? 2 : 0; j < 4; j++) {   /* pages: Left / Right only */
       int step = 0;
-      if (p & keys[j]) { step = 1; rep[j] = vblank_count + 20; }
-      else if ((h & keys[j]) && (int32_t)(vblank_count - rep[j]) >= 0) { step = 1; rep[j] = vblank_count + (j < 2 ? 4 : 10); }
+      if (p & keys[j]) { step = 1; rep[j] = vblank_count + 20; armed |= keys[j]; }
+      else if ((armed & keys[j]) && (int32_t)(vblank_count - rep[j]) >= 0) { step = 1; rep[j] = vblank_count + (j < 2 ? 4 : 10); }
       if (!step) continue;
       unsigned maxtop = nlines > READ_ROWS ? nlines - READ_ROWS : 0;
       unsigned old = top;
+      if (page_mode) {                       /* a page: READ_ROWS lines, from where the reader is */
+        if (j == 2) top = top > READ_ROWS ? top - READ_ROWS : 0;
+        if (j == 3 && top + READ_ROWS < nlines) top += READ_ROWS;
+        if (top != old) { moved = 1; STATS->page_turns++; }
+        continue;
+      }
+      if (top > maxtop) top = maxtop;        /* (a last page from page mode) */
       if (j == 0 && top) top--;
       if (j == 1 && top < maxtop) top++;
       if (j == 2) top = top > READ_ROWS - 1 ? top - (READ_ROWS - 1) : 0;
@@ -707,6 +728,8 @@ static int reader(void) {
       sec_top[cur_sec] = (uint16_t)top;
       int g = settings_from_article();
       if (g >= 0) return g;
+      STATS->page_mode = (uint32_t)page_mode;
+      lr_sel = link_sel;
       draw_reader();
     }
   }
@@ -870,7 +893,7 @@ static const char *const about_lines[][9] = {
 
 /* Controls: the search's keys first, then gbawriter's typing (its own help, gbawriter's writer_help.cpp), then reading. */
 static const char *const ctl_titles[] = {"Search results", "Letters", "L layer", "Spaces and case", "Symbols", "Accents",
-                                         "An article", "Reading", "Bookmarks"};
+                                         "An article", "Reading", "Bookmarks", "Sleep"};
 static const char *const ctl_lines[][9] = {
   {"#Hold START and press", "Up/Down: choose a result.", "L/R: a page of results.", "A: open it (or START alone).",
    "B: Settings.", "#Typing", "With gbawriter's keys (next", "pages). Accents, spaces and", "punctuation don't matter."},
@@ -886,32 +909,43 @@ static const char *const ctl_lines[][9] = {
    "held and press Select.", "#More accents", "Keep Select held and press", "B / A / R again.", "(The search ignores accents.)"},
   {"#The sections", "A: open a section.", "L: the section read last,", "at the same place.", "B: back (to the article",
    "before a link, or the search).", "START: bookmark the article.", "SELECT: Settings (B there:", "back here)."},
-  {"Up/Down: scroll.", "Left/Right: a page.", "R: the first link, then next.", "L: the last link, then before.",
-   "A: follow the link.", "B: the sections.", "START: bookmark the article.", "SELECT: Settings (B there:", "back here)."},
+  {"#Scrolling", "Up/Down: scroll.", "Left/Right: a screen.", "#Pages (Settings > Reading)", "Left/Right: page before / next.",
+   "Up/Down: nothing.", "#Both", "R/L: pick a link. A: follow it.", "B: sections. SELECT: Settings."},
   {"#Settings > Bookmarks", "A: open the article.", "Hold A + Up/Down: move it.", "START: delete it (asks first).",
    "B: back.", "#Settings > History", "The last 100 articles,", "newest on top. A: open one."},
+  {"L+R together: sleep. The", "screen goes off and the GBA", "uses almost no power.", "#Wake up", "Hold START for 1 second.",
+   "Shorter: it sleeps on.", "#Where", "Everywhere but the search", "(L and R type there)."},
 };
 
 static char ed_names[WIKI_MAX_EDITIONS][20];
 static char ed_labels[WIKI_MAX_EDITIONS][48];
 static int n_eds;
 
+/* GBAWIKI.SYS: the edition's name, a 0 byte, then the reading mode (1: pages; missing: scrolling) */
 #define SYS_PATH "/gbawiki/GBAWIKI.SYS"
 static void save_edition(const char *name) {
   FIL f;
   UINT w;
   if (f_open(&f, SYS_PATH, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
   f_write(&f, name, (UINT)strlen(name) + 1, &w);
+  uint8_t pm = (uint8_t)page_mode;
+  f_write(&f, &pm, 1, &w);
   f_close(&f);
 }
 
 static int saved_edition(char *out) {     /* the edition chosen last (GBAWIKI.SYS), 1 when there is one */
   FIL f;
   UINT got = 0;
+  static char b[24];
   if (f_open(&f, SYS_PATH, FA_READ) != FR_OK) return 0;
-  int ok = f_read(&f, out, 19, &got) == FR_OK && got > 0;
+  int ok = f_read(&f, b, sizeof b - 1, &got) == FR_OK && got > 0;
   f_close(&f);
-  out[ok ? (got < 19 ? got : 19) : 0] = 0;
+  b[ok ? got : 0] = 0;
+  unsigned n = 0;
+  while (n < got && n < 19 && b[n]) n++;
+  memcpy(out, b, n);
+  out[n] = 0;
+  page_mode = n + 1 < got && b[n + 1] == 1;
   return ok && out[0];
 }
 
@@ -951,7 +985,7 @@ static int choose_fact_file(void) {
 }
 
 /* Settings rows, top to bottom */
-enum { ROW_BOOKMARKS, ROW_HISTORY, ROW_RANDOM, ROW_CONTROLS, ROW_FACT_FILE, ROW_ABOUT, N_ROWS };
+enum { ROW_BOOKMARKS, ROW_HISTORY, ROW_RANDOM, ROW_READING, ROW_CONTROLS, ROW_FACT_FILE, ROW_ABOUT, N_ROWS };
 
 static void settings_row(const struct list *l, unsigned i, struct row *o) {
   (void)l;
@@ -970,6 +1004,9 @@ static void settings_row(const struct list *l, unsigned i, struct row *o) {
   } else if (i == ROW_HISTORY) {
     fmt_s(o->text, "History");
     fmt_u(o->right, nhist_ids);
+  } else if (i == ROW_READING) {
+    fmt_s(o->text, "Reading");
+    fmt_s(o->right, page_mode ? "Pages" : "Scrolling");
   } else fmt_s(o->text, i == ROW_RANDOM ? "Random article" : i == ROW_CONTROLS ? "Controls" : "About");
 }
 
@@ -983,7 +1020,7 @@ static void hist_row(const struct list *l, unsigned i, struct row *o) {
 
 /* the history: the last 100 opened articles, newest on top; A opens one (1), B back (0) */
 static int history(void) {
-  struct list l = {.title = "History", .count = nhist_ids, .exits = KEY_A | KEY_B, .screen = SCR_HISTORY,
+  struct list l = {.title = "History", .count = nhist_ids, .exits = KEY_A | KEY_B, .lock = 1, .screen = SCR_HISTORY,
                    .row = hist_row, .empty = "No articles opened yet.\n\nThe last 100 articles\nyou open are listed here."};
   for (;;) {
     l.count = nhist_ids;
@@ -993,6 +1030,7 @@ static int history(void) {
     unsigned k = list_run(&l);
     if (hist_open) f_close(&hist_f);
     hist_open = 0;
+    if (k == LIST_LOCK) { ui_sleep(); continue; }
     if (k != KEY_A || !nhist_ids) return 0;
     uint32_t a = hist_ids[l.sel];
     busy("Opening...");
@@ -1011,12 +1049,13 @@ static void bm_row(const struct list *l, unsigned i, struct row *o) {
 
 /* the bookmarks: A opens one (1); A held + Up / Down moves it; START deletes one (asks first), B back (0) */
 static int bookmarks(void) {
-  struct list l = {.title = "Bookmarks", .count = nbms, .exits = KEY_A | KEY_B | KEY_START, .screen = SCR_BOOKMARKS,
+  struct list l = {.title = "Bookmarks", .count = nbms, .exits = KEY_A | KEY_B | KEY_START, .lock = 1, .screen = SCR_BOOKMARKS,
                    .row = bm_row, .empty = "No bookmarks yet.\n\nSTART in an article\nbookmarks it.\n\nHold A + Up / Down: move one.\nSTART: delete one."};
   for (;;) {
     l.count = nbms;
     if (l.sel >= nbms && nbms) l.sel = nbms - 1;
     unsigned k = list_run(&l);
+    if (k == LIST_LOCK) { ui_sleep(); continue; }
     if (k == KEY_B || !nbms) return 0;
     if (k == KEY_START) {
       static const char *const yn[] = {"No", "Yes"};
@@ -1066,9 +1105,11 @@ static int bookmarks(void) {
 
 /* Settings: SET_ARTICLE (a random article is open), SET_EDITION (another fact file), SET_NONE. */
 static int settings(void) {
-  struct list l = {.title = "Settings", .count = N_ROWS, .exits = KEY_A | KEY_B, .screen = SCR_GW_MENU, .row = settings_row};
+  struct list l = {.title = "Settings", .count = N_ROWS, .exits = KEY_A | KEY_B, .lock = 1, .screen = SCR_GW_MENU, .row = settings_row};
   for (;;) {
-    if (list_run(&l) != KEY_A) return SET_NONE;
+    unsigned k = list_run(&l);
+    if (k == LIST_LOCK) { ui_sleep(); continue; }
+    if (k != KEY_A) return SET_NONE;
     if (l.sel == ROW_FACT_FILE) {
       if (n_eds < 2) message("Fact file", "Only one fact file is in\n/gbawiki. Copy another one\n(for example another\nlanguage's Wikipedia) there\nto choose it here.\n\nA: OK");
       else if (choose_fact_file()) return SET_EDITION;
@@ -1087,6 +1128,11 @@ static int settings(void) {
       STATS->randoms++;
       if (open_article(a)) { hist_add(a); return SET_ARTICLE; }
       message("gbawiki", "The article could not be read.\n\nA: OK");
+    } else if (l.sel == ROW_READING) {     /* A: Scrolling <-> Pages, saved at once */
+      page_mode = !page_mode;
+      STATS->page_mode = (uint32_t)page_mode;
+      STATS->mode_switches++;
+      save_edition(wiki.name);
     } else if (l.sel == ROW_CONTROLS) {
       ui_pages(ctl_titles, ctl_lines, sizeof ctl_titles / sizeof ctl_titles[0], SCR_GW_CONTROLS);
     } else {
