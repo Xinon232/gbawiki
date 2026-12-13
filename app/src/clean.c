@@ -9,6 +9,11 @@
 #include <string.h>
 #include "clean.h"
 #include "arabic_data.h"
+#if defined(__arm__) && !defined(CLEAN_TEST)    /* the byte loops run from fast RAM, in ARM code */
+#define CLEAN_FAST __attribute__((section(".iwram.code"), target("arm"), noinline))
+#else
+#define CLEAN_FAST
+#endif
 
 uint32_t utf8_next(const char **s);
 int txt_has(uint32_t c);
@@ -61,6 +66,8 @@ enum { CH_KEEP, CH_DROP, CH_MAP, CH_NONE, CH_ARABIC };
 static int classify(uint32_t c, const char **map) {
   static const char digits[] = "0\0001\0002\0003\0004\0005\0006\0007\0008\0009";
   if (c < 0x80) return CH_KEEP;
+  if (c < 0x250) return c == 0x00ad ? CH_DROP : CH_KEEP;   /* (Latin: all in the font; soft hyphen dropped) */
+  if (c >= 0x2010 && c <= 0x2026) return CH_KEEP;          /* (dashes, quotes, bullets: in the symbol font) */
   if (ar_joins(c) >= 0) return CH_ARABIC;
   if (c >= 0x660 && c <= 0x669) { *map = digits + 2 * (c - 0x660); return CH_MAP; }   /* Arabic-Indic digits */
   if (c >= 0x6f0 && c <= 0x6f9) { *map = digits + 2 * (c - 0x6f0); return CH_MAP; }
@@ -95,13 +102,23 @@ static int next_joins(const uint8_t *src, uint32_t i, uint32_t len) {
  * far (shaped Arabic letters grow from 2 to 3 bytes), so open_section can
  * clean in place with the input moved up by that much. */
 static uint32_t clean_lead;
-static uint32_t clean_text(const uint8_t *src, uint32_t len, uint8_t *dst) {
+static int clean_tail(uint8_t *text, uint32_t *len, uint32_t cap);
+CLEAN_FAST static uint32_t clean_text(const uint8_t *src, uint32_t len, uint8_t *dst) {
   uint32_t i = 0, o = 0;
   int joined = 0;                             /* the letter before joins this one */
   if (!dst) clean_lead = 0;
 #define PUT(x) do { uint8_t v_ = (uint8_t)(x); if (dst) dst[o] = v_; o++; if (!dst && o > i && o - i > clean_lead) clean_lead = o - i; } while (0)
   while (i < len) {
     uint8_t b = src[i];
+    if (b >= 0x20 && b < 0x80) {             /* (plain letters: the common case; output and input move together) */
+      uint32_t e = i;
+      while (e < len && src[e] >= 0x20 && src[e] < 0x80) e++;
+      if (dst && dst + o != src + i) memmove(dst + o, src + i, e - i);
+      o += e - i;
+      i = e;
+      joined = 0;
+      continue;
+    }
     if (b == 1) {
       uint32_t e = i + 3 > len ? len : i + 3;
       while (i < e) { PUT(src[i]); i++; }
@@ -162,7 +179,38 @@ static uint32_t clean_text(const uint8_t *src, uint32_t len, uint8_t *dst) {
 }
 
 
-int clean_section(uint8_t *text, uint32_t *len, uint32_t cap) {
+CLEAN_FAST int clean_section(uint8_t *text, uint32_t *len, uint32_t cap) {
+  /* Plain ASCII (and link bytes) stays as it is: start at the first byte that may change. */
+  uint32_t f = 0, all = *len;
+  while (f < all) {
+    uint8_t b = text[f];
+    if (b == 1) { f += 3; continue; }
+    if (b >= 0x80) break;
+    f++;
+  }
+  if (f >= all) return 0;
+  uint32_t rest = all - f;
+  /* Only Arabic letters, single 2-byte letters the font lacks (shown as "...") and the square
+     root sign ("sqrt") make the text longer. Without them it is cleaned in one pass, in place. */
+  uint32_t grows = 0;                          /* each such letter grows by at most 1 byte */
+  for (uint32_t k = f; k < all; k++) {
+    uint8_t b = text[k];
+    if (b == 1) { k += 2; continue; }
+    grows += (b >= 0xc9 && b <= 0xcd) || (b >= 0xd4 && b <= 0xdf) ||
+             (b == 0xe2 && k + 2 < all && text[k + 1] == 0x88 && text[k + 2] == 0x9a);
+  }
+  if (!grows) { *len = f + clean_text(text + f, rest, text + f); return 0; }
+  if (all + grows <= cap) {                    /* room: move the rest up by that much, then one pass */
+    memmove(text + f + grows, text + f, rest);
+    *len = f + clean_text(text + f + grows, rest, text + f);
+    return 0;
+  }
+  int cut = clean_tail(text + f, &rest, cap - f);
+  *len = f + rest;
+  return cut;
+}
+
+static int clean_tail(uint8_t *text, uint32_t *len, uint32_t cap) {
   int cut = 0;
   uint32_t n = *len;
   clean_text(text, n, 0);

@@ -19,7 +19,7 @@
 #include "wiki.h"
 #include "writer_glue.h"
 
-#define VERSION "1.6"
+#define VERSION "1.7"
 #define C_LINK RGB15(0, 6, 20)        /* link text */
 #define C_ULINE RGB15(16, 22, 31)     /* its underline */
 #define C_LABEL RGB15(12, 12, 12)     /* Facts labels */
@@ -131,7 +131,8 @@ static uint32_t cp_at(uint32_t *i) {          /* the code point at text[*i] */
 
 /* Wraps text[start, end) into pieces of at most `width` px. Link state goes
  * in and out through *in / *link. Returns the pieces made. */
-static unsigned wrap(uint32_t start, uint32_t end, unsigned width, int *in, unsigned *link, struct piece *out, unsigned max) {
+static uint8_t ascii_adv[128];              /* txt_advance of plain letters (0: not asked yet) */
+IWRAM_CODE static unsigned wrap(uint32_t start, uint32_t end, unsigned width, int *in, unsigned *link, struct piece *out, unsigned max) {
   unsigned n = 0;
   uint32_t pos = start;
   while (pos < end && n < max) {
@@ -146,8 +147,16 @@ static unsigned wrap(uint32_t start, uint32_t end, unsigned width, int *in, unsi
       if (c == 1) { if (i + 3 > end) { i = end; break; } *in = 1; *link = text[i + 1] | text[i + 2] << 8; i += 3; continue; }
       if (c == 2) { *in = 0; i++; continue; }
       if (c < 0x20) { i++; continue; }
-      uint32_t j = i, cp = cp_at(&j);
-      unsigned adv = txt_advance(cp);
+      uint32_t j = i, cp;
+      unsigned adv;
+      if (c < 0x80) {                         /* (plain letters: from the table, in fast RAM) */
+        cp = c; j = i + 1;
+        adv = ascii_adv[c];
+        if (!adv) adv = ascii_adv[c] = (uint8_t)txt_advance(c);
+      } else {
+        cp = cp_at(&j);
+        adv = txt_advance(cp);
+      }
       if ((w + adv > width && i > ls) || j - ls > 250) {
         if (brk > ls) { stop = brk; *in = bin; *link = blink; }
         else stop = i;

@@ -32,7 +32,7 @@ uint32_t utf8_next(const char **s) {
 }
 /* (the GBA font: Latin, Greek, Cyrillic, CJK, kana, Hangul, the symbol pack) */
 int txt_has(uint32_t c) {
-  return c < 0x250 || (c >= 0x370 && c <= 0x4ff) || (c >= 0x2000 && c <= 0x206f && c != 0x2010 && c > 0x2015) ||
+  return c < 0x250 || (c >= 0x370 && c <= 0x4ff) || (c >= 0x2000 && c <= 0x206f) ||
          (c >= 0x20a0 && c <= 0x20cf) || (c >= 0x2100 && c <= 0x214f) || (c >= 0x3000 && c <= 0x30ff) ||
          (c >= 0x4e00 && c <= 0x9fef) || (c >= 0xac00 && c <= 0xd7a3);
 }
@@ -58,6 +58,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('edition'); ap.add_argument('name')
     ap.add_argument('--every', type=int, default=1, help='every Nth article only')
+    ap.add_argument('--all', action='store_true', help='every section, not only those with other scripts')
+    ap.add_argument('--clean-c', default=str(R / 'app' / 'src' / 'clean.c'), help='the clean.c to build')
+    ap.add_argument('--dump', help='write the cleaned sections to this file (to compare builds)')
     a = ap.parse_args()
     w = read_wiki.Wiki(a.edition, a.name)
     secs = []
@@ -70,20 +73,22 @@ def main():
             if not s[4]:
                 continue
             raw = w.text(s)
-            if any(x >= 0xd8 for x in raw if x >= 0xc0) and len(raw) <= 49152:
+            if (a.all or any(x >= 0xd8 for x in raw if x >= 0xc0)) and len(raw) <= 49152:
                 secs.append(raw)
-    print(f'{len(secs)} sections with letters beyond Latin/Greek/Cyrillic')
+    print(f'{len(secs)} sections' + ('' if a.all else ' with letters beyond Latin/Greek/Cyrillic'))
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
         (d / 'h.c').write_text(HARNESS)
         exe = d / 'h'
-        subprocess.run(['cc', '-O2', '-Wall', '-DCLEAN_TEST', f'-I{R / "app" / "src"}', d / 'h.c', R / 'app' / 'src' / 'clean.c',
+        subprocess.run(['cc', '-O2', '-Wall', '-DCLEAN_TEST', f'-I{R / "app" / "src"}', d / 'h.c', a.clean_c,
                         '-o', exe], check=True)
         inp = b''.join(struct.pack('<I', len(s)) + s for s in secs)
         r = subprocess.run([exe], input=inp, capture_output=True)
         sys.stderr.write(r.stderr.decode()[-2000:])
         ok = r.returncode == 0
         out, p, left, ligs, shaped = r.stdout, 0, 0, 0, 0
+        if a.dump:
+            Path(a.dump).write_bytes(out)
         for raw in secs:
             m, = struct.unpack_from('<I', out, p); t = out[p + 4:p + 4 + m]; p += 4 + m
             assert raw.count(b'\x01') == t.count(b'\x01'), 'link bytes'
@@ -92,7 +97,7 @@ def main():
             shaped += sum(1 for ch in s if 0xf000 <= ord(ch) < 0xf080)
             ligs += sum(1 for ch in s if 0xf000 + 119 <= ord(ch) <= 0xf000 + 126)
         print(f'shaped Arabic letters {shaped}, lam-alef {ligs}, Arabic letters left unshaped {left}')
-        ok = ok and left == 0 and shaped > 0 and ligs > 0
+        ok = ok and left == 0 and (a.all or (shaped > 0 and ligs > 0))
     print('PASS' if ok else 'FAIL')
     return 0 if ok else 1
 

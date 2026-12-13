@@ -1,4 +1,4 @@
-# gbawiki 1.5
+# gbawiki 1.7
 
 ## Instruction manual
 
@@ -234,7 +234,7 @@ screen uses two pages, so it does not flicker while scrolling or typing.
 
 ## About / licence
 
-gbawiki 1.5 by halimj, halimj.itch.io. Article text: Wikipedia,
+gbawiki 1.7 by halimj, halimj.itch.io. Article text: Wikipedia,
 CC BY-SA 4.0; fact files you share fall under it too. Typing: gbawriter
 (GPL-3.0). SD card: gbaSD. Decompression: miniz (MIT). Font: SuperFW;
 Arabic: Ghoulam by Imad AlFil (CC BY 4.0).
