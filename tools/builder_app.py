@@ -386,7 +386,7 @@ def app(smoke=None):
     def run(jobs):
         """jobs: [(code, name, dump path or None)]"""
         out = Path(folder.get())
-        made, copy = [], []
+        made, copy, names = [], [], []
         try:
             out.mkdir(parents=True, exist_ok=True)
             for k, (code, name, own_dump) in enumerate(jobs):
@@ -445,6 +445,7 @@ def app(smoke=None):
                     stopper.set()
                 made.append(label)
                 dats = sorted(f.name for f in files if f.suffix == '.dat')
+                names.append(fname)
                 copy.append(f'{fname}.inf, {fname}.idx, {fname}.art, {fname}.blk and '
                             + (dats[0] if len(dats) == 1 else f'{dats[0]} to {dats[-1]} ({len(dats)} files)'))
                 if dl is not None:
@@ -456,7 +457,8 @@ def app(smoke=None):
                 q.append(('bar', (1, f'{tag}: done')))
             q.append(('done', f'Done: {", ".join(made)}.\n\nCopy these files from\n{out}\ninto the folder /gbawiki on your SD card '
                               '(make it if it is not there):\n\n' + '\n'.join(copy)
-                              + '\n\nWindows hides the .inf ending: NAME.inf shows as NAME with a gear icon. Copy it too.'))
+                              + '\n\nWindows hides the .inf ending: '
+                              + ', '.join(f'{n}.inf shows as {n}' for n in names) + ' with a gear icon. Copy it too.'))
         except KeyboardInterrupt:
             say('Cancelled.')
             q.append(('done', None))
