@@ -8,6 +8,7 @@
 #include "cart_io.h"
 #include "ezfo_driver.h"
 #include "font.h"
+#include "clean.h"
 #include "hw.h"
 #include "input.h"
 #include "irq.h"
@@ -18,7 +19,7 @@
 #include "wiki.h"
 #include "writer_glue.h"
 
-#define VERSION "1.5"
+#define VERSION "1.6"
 #define C_LINK RGB15(0, 6, 20)        /* link text */
 #define C_ULINE RGB15(16, 22, 31)     /* its underline */
 #define C_LABEL RGB15(12, 12, 12)     /* Facts labels */
@@ -241,83 +242,6 @@ static void layout_facts(void) {
   }
 }
 
-/* ---- characters the font lacks ----
- * Section text is cleaned once after reading: symbols become ASCII
- * (minus, arrows, euro...), invisible marks are dropped, and each run of
- * letters from scripts the font can't draw (Chinese, Arabic, Hindi...)
- * becomes one "..." in place of a row of missing-letter boxes. */
-static int is_dropped(uint32_t c) {
-  return (c >= 0x0300 && c <= 0x036f) || (c >= 0x0483 && c <= 0x0489) ||
-         (c >= 0x1ab0 && c <= 0x1aff) || (c >= 0x1dc0 && c <= 0x1dff) ||
-         (c >= 0x20d0 && c <= 0x20ff) || (c >= 0xfe20 && c <= 0xfe2f) ||
-         c == 0x00ad || (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) ||
-         (c >= 0x2060 && c <= 0x2069) || (c >= 0xfe00 && c <= 0xfe0f) || c == 0xfeff ||
-         (c >= 0xe0000 && c <= 0xe01ef);
-}
-
-static const char *ascii_for(uint32_t c) {
-  switch (c) {
-  case 0x2192: return "->";   case 0x2190: return "<-";  case 0x2194: return "<->";
-  case 0x21d2: return "=>";   case 0x21d4: return "<=>"; case 0x20ac: return "EUR";
-  case 0x2264: return "<=";   case 0x2265: return ">=";  case 0x2260: return "!=";
-  case 0x2122: return "TM";   case 0x2116: return "No."; case 0x221e: return "inf";
-  case 0x2153: return "1/3";  case 0x2154: return "2/3"; case 0x215b: return "1/8";
-  case 0x20b9: return "Rs";   case 0x2030: return "0/00"; case 0x221a: return "sqrt";
-  case 0x2261: return "===";
-  }
-  return 0;
-}
-
-enum { CH_KEEP, CH_DROP, CH_MAP, CH_NONE };
-static int classify(uint32_t c, const char **map) {
-  if (c < 0x80) return CH_KEEP;
-  if (is_dropped(c)) return CH_DROP;
-  if (txt_has(c)) return CH_KEEP;
-  if (c >= 0x02b0 && c <= 0x02ff) return CH_DROP;   /* other modifier letters (superscript h...) */
-  if ((*map = ascii_for(c)) != 0) return CH_MAP;
-  return CH_NONE;
-}
-
-/* Cleans src[0, len) into dst (0: only counts). Returns the output length.
- * A link's 2 index bytes after 0x01 pass through untouched. dst may overlap
- * src as long as dst <= src - (growth), see open_section. */
-static uint32_t clean_text(const uint8_t *src, uint32_t len, uint8_t *dst) {
-  uint32_t i = 0, o = 0;
-#define PUT(x) do { uint8_t v_ = (uint8_t)(x); if (dst) dst[o] = v_; o++; } while (0)
-  while (i < len) {
-    uint8_t b = src[i];
-    if (b == 1) {
-      uint32_t e = i + 3 > len ? len : i + 3;
-      while (i < e) { PUT(src[i]); i++; }
-      continue;
-    }
-    if (b < 0x80) { PUT(b); i++; continue; }
-    const char *q = (const char *)src + i, *map = 0;
-    uint32_t c = utf8_next(&q), n = (uint32_t)(q - (const char *)src) - i;
-    if (i + n > len) n = len - i;
-    int k = classify(c, &map);
-    if (k == CH_KEEP) { while (n--) PUT(src[i++]); continue; }
-    if (k == CH_DROP) { i += n; continue; }
-    if (k == CH_MAP) { i += n; while (*map) PUT(*map++); continue; }
-    /* a run of letters the font lacks, also across spaces and marks */
-    i += n;
-    for (;;) {
-      uint32_t j = i;
-      while (j < len && src[j] == ' ') j++;
-      if (j >= len || src[j] < 0x80) break;
-      const char *r = (const char *)src + j, *m2 = 0;
-      uint32_t c2 = utf8_next(&r), n2 = (uint32_t)(r - (const char *)src) - j;
-      int k2 = classify(c2, &m2);
-      if (k2 != CH_NONE && k2 != CH_DROP) break;
-      if (k2 == CH_DROP && j > i) break;        /* a mark after a space ends it */
-      i = j + n2 > len ? len : j + n2;
-    }
-    PUT(0xe2); PUT(0x80); PUT(0xa6);           /* U+2026, drawn as "..." */
-  }
-#undef PUT
-  return o;
-}
-
 static int open_section(int i) {
   uint32_t t0 = cycles();
   struct secinfo *s = &secs[i];
@@ -334,21 +258,7 @@ static int open_section(int i) {
     while (e > 0 && text[e - 1] != '\n') e--;
     if (e > TEXT_MAX / 2) text_len = e;
   }
-  uint32_t out = clean_text(text, text_len, 0);
-  if (out <= text_len) text_len = clean_text(text, text_len, text);
-  else {                                      /* (only lone 2-byte letters grow) */
-    uint32_t g = out - text_len;
-    if (text_len + g > TEXT_MAX) {
-      uint32_t e = TEXT_MAX - g;
-      while (e > 0 && text[e - 1] != '\n') e--;
-      text_len = e; text_cut = 1;
-      g = 0;
-      out = clean_text(text, text_len, 0);
-      if (out > text_len) g = out - text_len;
-    }
-    memmove(text + g, text, text_len);
-    text_len = clean_text(text + g, text_len, text);
-  }
+  if (clean_section(text, &text_len, TEXT_MAX)) text_cut = 1;
   text[text_len] = 0;
   nlines = 0;
   if (s->kind == K_FACTS) layout_facts(); else layout_text();
@@ -944,7 +854,7 @@ static int search(void) {
 static const char *const about_titles[] = {"About gbawiki"};
 static const char *const about_lines[][9] = {
   {"gbawiki " VERSION " by halimj", "Wikipedia from the SD card.", "halimj.itch.io", "Text: Wikipedia (CC BY-SA 4.0).",
-   "Typing: GBAWriter's (GPL-3.0).", "SD: gbaSD. Inflate: miniz (MIT).", "Font: SuperFW (Latin, Greek,", "Cyrillic).", "Keys: Settings > Controls"},
+   "Typing: GBAWriter's (GPL-3.0).", "SD: gbaSD. Inflate: miniz (MIT).", "Fonts: SuperFW; Arabic: Ghoulam", "(CC BY 4.0, Imad AlFil).", "Keys: Settings > Controls"},
 };
 
 /* Controls: the search's keys first, then gbawriter's typing (its own help, gbawriter's writer_help.cpp), then reading. */

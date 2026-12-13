@@ -21,6 +21,8 @@
 #undef IWRAM_BSS
 #include "hw.h"
 #include "fold_table.h"
+#include "arabic_data.h"
+#include "latin_ext.h"
 
 extern const unsigned char font_pack_main[], font_pack_symbols[];
 void *font_base_addr = (void *)font_pack_main;
@@ -64,12 +66,43 @@ static uint32_t display_code(uint32_t c) {
   if (c == 0x02bb || c == 0x02bc || c == 0x02bd || c == 0x02be || c == 0x02bf || c == 0x02b9 || c == 0x02c8 || c == 0x02ca) return '\'';
   if (c == 0x02d0 || c == 0x02d1) return ':';
   if (c == 0x2217) return '*';
+  if (c >= 0x1e00 && c <= 0x1eff && latin_ext[c - 0x1e00]) return latin_ext[c - 0x1e00];   /* Vietnamese: closest letter */
+  if (c >= 0x2160 && c <= 0x217f) {                              /* Roman numerals I II III V X L C D M */
+    static const char rn[17] = "III.V....X..LCDM";
+    char r = rn[(c - 0x2160) & 15];
+    if (r != '.') return c >= 0x2170 ? (uint32_t)(r | 0x20) : (uint32_t)r;
+  }
+  if (c == 0xa78b || c == 0xa78c) return '\'';
+  if (c == 0x266d) return 'b';
+  if (c == 0x266f) return '#';
   return c;
 }
 
 /* ASCII lookups are cached (the renderer searches its blocks per call). */
 static struct { const uint16_t *d; uint8_t w, adv; } ascii[95];
+/* ---- Arabic (Ghoulam, CC BY 4.0) ---- */
+static int ar_glyph(uint32_t c) {           /* Ghoulam glyph to draw for c, or -1 */
+  if (c >= AR_PUA && c < AR_PUA + AR_GLYPHS) return (int)(c - AR_PUA);
+  if (c >= AR_FIRST && c <= AR_LAST && ar_form[c - AR_FIRST][0]) return ar_form[c - AR_FIRST][0];   /* unshaped: alone */
+  return -1;
+}
 static int glyph(uint32_t c, t_char_render_info *g) {
+  if (c >= 32 && c < 127 && ascii[c - 32].adv) {    /* (most letters: no mapping, cached) */
+    unsigned i = c - 32;
+    g->char_width = ascii[i].w;
+    g->nchars = 1;
+    g->data[0] = ascii[i].d;
+    g->spacing_cols = (unsigned)ascii[i].adv - ascii[i].w;
+    return ascii[i].adv;
+  }
+  int ag = c >= AR_FIRST ? ar_glyph(c) : -1;
+  if (ag > 0) {
+    g->char_width = ar_adv[ag];
+    g->spacing_cols = 0;
+    g->nchars = 1;
+    g->data[0] = &ar_cols[ar_off[ag]];
+    return ar_adv[ag];
+  }
   c = display_code(c);
   if (c >= 32 && c < 127) {
     unsigned i = c - 32;
@@ -91,13 +124,18 @@ static int glyph(uint32_t c, t_char_render_info *g) {
   return a;
 }
 int txt_has(uint32_t c) {
+  if (c >= AR_FIRST && ar_glyph(c) > 0) return 1;
   c = display_code(c);
   if (c >= 32 && c < 127) return 1;
   t_char_render_info g;
   return lookup_chptr(c, &g);
 }
 
-static unsigned reps(uint32_t c) { return c == 0x2026 ? 3 : 1; }   /* "..." as three dots */
+static unsigned reps(uint32_t c) {    /* "..." as three dots, Roman II / III as II / III */
+  if (c == 0x2026 || c == 0x2162 || c == 0x2172) return 3;
+  if (c == 0x2161 || c == 0x2171) return 2;
+  return 1;
+}
 
 unsigned txt_advance(uint32_t c) {   /* gbawiki: one letter of txt_width */
   t_char_render_info g;
@@ -116,8 +154,51 @@ unsigned txt_width(const char *s) {
 
 static uint16_t cols[256];
 
+/* Right-to-left: each run of Arabic (with the spaces and punctuation between
+ * its letters) is drawn in reverse. Lines are wrapped first, so a phrase
+ * over two lines keeps its order. Widths don't change. */
+static int is_rtl(uint32_t c) { return (c >= 0x600 && c <= 0x6ff) || (c >= AR_PUA && c < AR_PUA + AR_GLYPHS); }
+static int is_neutral(uint32_t c) {
+  return c < 0x80 && !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'));
+}
+static uint32_t mirrored(uint32_t c) {
+  switch (c) { case '(': return ')'; case ')': return '('; case '[': return ']'; case ']': return '[';
+               case '{': return '}'; case '}': return '{'; case '<': return '>'; case '>': return '<'; }
+  return c;
+}
+static const char *visual(const char *s) {
+  const uint8_t *b = (const uint8_t *)s;
+  int any = 0;
+  for (; *b; b++)
+    if (*b == 0xd8 || *b == 0xd9 || *b == 0xda || *b == 0xdb || (*b == 0xef && (b[1] == 0x80 || b[1] == 0x81))) { any = 1; break; }
+  if (!any) return s;
+  static uint32_t cp[320];
+  static char out[1024];
+  unsigned n = 0;
+  for (const char *p = s; *p; ) { if (n == 320) return s; cp[n++] = utf8_next(&p); }
+  for (unsigned i = 0; i < n; ) {
+    if (!is_rtl(cp[i])) { i++; continue; }
+    unsigned last = i, j = i + 1;
+    while (j < n && (is_rtl(cp[j]) || is_neutral(cp[j]))) { if (is_rtl(cp[j])) last = j; j++; }
+    for (unsigned a = i, z = last; a < z; a++, z--) { uint32_t t = cp[a]; cp[a] = cp[z]; cp[z] = t; }
+    for (unsigned a = i; a <= last; a++) cp[a] = mirrored(cp[a]);
+    i = last + 1;
+  }
+  char *o = out;
+  for (unsigned i = 0; i < n && o < out + sizeof out - 5; i++) {
+    uint32_t c = cp[i];
+    if (c < 0x80) *o++ = (char)c;
+    else if (c < 0x800) { *o++ = (char)(0xc0 | c >> 6); *o++ = (char)(0x80 | (c & 63)); }
+    else if (c < 0x10000) { *o++ = (char)(0xe0 | c >> 12); *o++ = (char)(0x80 | (c >> 6 & 63)); *o++ = (char)(0x80 | (c & 63)); }
+    else { *o++ = (char)(0xf0 | c >> 18); *o++ = (char)(0x80 | (c >> 12 & 63)); *o++ = (char)(0x80 | (c >> 6 & 63)); *o++ = (char)(0x80 | (c & 63)); }
+  }
+  *o = 0;
+  return out;
+}
+
 unsigned txt_columns(const char *s, unsigned from, unsigned width, uint16_t *out) {
   unsigned px = 0, end = from + width, n = 0;
+  s = visual(s);
   while (*s && px < end) {
     uint32_t c = utf8_next(&s);
     t_char_render_info g;

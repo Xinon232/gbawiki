@@ -223,6 +223,21 @@ def t_glyphs(c, shots=None):
               and d['missing_glyphs'] == 0, f"screen {d['screen']} section {d['section']} missing {d['missing_glyphs']}")
 
 
+def t_arabic(c, shots=None):
+    """Arabic is shaped and drawn right to left: no missing-letter boxes, no raw letters left."""
+    for title, q in (('Halal', 'halal'), ('Alexandria', 'alexandria')):
+        aid = c.aid(title)
+        if aid is None:
+            check(f'arabic: "{title}" in this edition', True, 'not in this edition, skipped')
+            continue
+        t, links, secs = c.wiki.record(aid)
+        i = next((k for k, s in enumerate(secs) if s[2] == 'Summary'), 0)
+        d = c.run(keys('+60:', open_article(q), *downs(secs, i), '+10:A', f'w{SCR["READER"]}:', '+30:SHOT'),
+                  shots=shots and f'{shots}/{q}')
+        check(f'"{title}": Arabic drawn without missing-letter boxes', d['screen'] == SCR['READER'] and d['section'] == i
+              and d['missing_glyphs'] == 0, f"screen {d['screen']} section {d['section']} missing {d['missing_glyphs']}")
+
+
 def t_display(c):
     from PIL import Image
     d = c.work / 'blackstart'
@@ -401,7 +416,7 @@ def t_fold(c):
               f"article {d['article']} want {c.aid(want)}")
 
 
-TESTS = dict(boot=lambda c: boot(c), search=t_search, cursor=t_results_cursor, fold=t_fold, reader=t_reader, glyphs=t_glyphs, links=t_links, display=t_display,
+TESTS = dict(boot=lambda c: boot(c), search=t_search, cursor=t_results_cursor, fold=t_fold, reader=t_reader, glyphs=t_glyphs, arabic=t_arabic, links=t_links, display=t_display,
              settings=t_settings, bookmarks=t_bookmarks, history=t_history, models=t_models)
 
 

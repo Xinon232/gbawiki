@@ -26,6 +26,9 @@ with "halimj, 2026. GPL-3.0-or-later."
 - **SuperFW font renderer, UTF-8 helpers and font data** by David Guillen
   Fandos, **GPL-3.0-or-later** (`app/vendor/superfw_font`, see its
   `NOTICE.txt`).
+- **Ghoulam** Arabic pixel font by Imad AlFil (mloukhiyye), **CC BY 4.0**
+  (`app/vendor/ghoulam`, see its `NOTICE.txt`), converted to the GBA's
+  glyph columns by `tools/make_arabic.py` (as in gbareader).
 
 ## The text
 
