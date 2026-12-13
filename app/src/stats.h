@@ -21,7 +21,7 @@ enum { ST_BOOT, ST_PICKER, ST_PLAYING, ST_PAUSED, ST_SEEKING, ST_ENDED, ST_ERROR
 /* gbatime's screens (stats->screen) */
 enum { SCR_NONE, SCR_LIST, SCR_PROMPT, SCR_MENU, SCR_ANGLE, SCR_SEEK, SCR_SETTINGS, SCR_CHOICE, SCR_ABOUT,
        SCR_PLAYBACK, SCR_MESSAGE, SCR_SLEEP, SCR_SUBS, SCR_IMPORT, SCR_DEFAULTS,
-       SCR_SEARCH = 40, SCR_ARTICLE, SCR_READER, SCR_EDITION, SCR_GW_MENU, SCR_GW_ABOUT, SCR_BOOKMARKS, SCR_CONFIRM, SCR_GW_CONTROLS };   /* gbawiki */
+       SCR_SEARCH = 40, SCR_ARTICLE, SCR_READER, SCR_EDITION, SCR_GW_MENU, SCR_GW_ABOUT, SCR_BOOKMARKS, SCR_CONFIRM, SCR_GW_CONTROLS, SCR_HISTORY };   /* gbawiki */
 
 struct gbv_seek_log {          /* one seek */
   uint32_t from_frame;         /* picture on screen when the key was pressed */
@@ -96,10 +96,11 @@ struct gbv_stats {
   uint32_t search_cycles_max, open_cycles_max, layout_cycles_max, truncated;   /* 1360: slowest search, article open, section layout (cycles); sections cut */
   uint32_t reopened, typed_len, randoms, editions_switched;                      /* 1376: L reopens; bytes typed; random articles */
   uint32_t bookmarks, bookmarked, bookmarks_deleted, bookmarks_moved; /* 1392: bookmarks of the fact file; added; deleted; moves */
-  uint32_t to_summary, pad_c[3];                                     /* 1408: SELECT in the reader (to the Summary) */
+  uint32_t to_summary, history_count, history_opened, hist_save_cycles;
+  uint32_t hist_row_cycles, pad_d[3];                                     /* 1408: SELECT in the reader (to the Summary) */
 };
 _Static_assert(__builtin_offsetof(struct gbv_stats, seek) == 256, "stats layout");
-_Static_assert(sizeof(struct gbv_stats) == 1424, "stats layout");
+_Static_assert(sizeof(struct gbv_stats) == 1440, "stats layout");
 
 #define STATS ((volatile struct gbv_stats *)GBV_STATS_ADDR)
 #endif

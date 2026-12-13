@@ -18,7 +18,7 @@
 #include "wiki.h"
 #include "writer_glue.h"
 
-#define VERSION "1.2"
+#define VERSION "1.3"
 #define C_LINK RGB15(0, 6, 20)        /* link text */
 #define C_ULINE RGB15(16, 22, 31)     /* its underline */
 #define C_LABEL RGB15(12, 12, 12)     /* Facts labels */
@@ -451,6 +451,104 @@ static int bm_save(void) {
   return ok;
 }
 
+/* ---- history: the last HIST_MAX articles opened, newest first: /gbawiki/NAME.hst
+ * ("GWH1", the fact file's article count, then one u32 article number each;
+ * a file from another build of the fact file is ignored) ---- */
+#define HIST_MAX 100
+#define HIST_TITLE 128     /* (a title slot in the file; longer titles are cut) */
+#define HIST_HDR 512       /* "GWH2", articles, n, slot[100], id[100] */
+/* The history file NAME.hst: a 512-byte header (the order, newest first: each one's article and its title
+   slot), then 100 title slots of 128 bytes. Adding an article writes the header and at most one slot;
+   the list reads only the titles on screen, straight from their slots (no article lookups). */
+static uint32_t hist_ids[HIST_MAX];
+static uint8_t hist_slot[HIST_MAX];
+static unsigned nhist_ids;
+
+static char *hist_path(char *o) {
+  char *e = fmt_s(o, "/gbawiki/");
+  e = fmt_s(e, wiki.name);
+  return fmt_s(e, ".hst");
+}
+
+static void hist_load(void) {
+  char path[48];
+  hist_path(path);
+  nhist_ids = 0;
+  FIL f;
+  UINT got = 0;
+  static uint32_t buf[HIST_HDR / 4];
+  uint8_t used[HIST_MAX] = {0};
+  if (f_open(&f, path, FA_READ) != FR_OK) return;
+  if (f_read(&f, buf, HIST_HDR, &got) != FR_OK) got = 0;
+  f_close(&f);
+  if (got < HIST_HDR || memcmp(buf, "GWH2", 4) || buf[1] != wiki.articles || buf[2] > HIST_MAX) return;
+  const uint8_t *slot = (const uint8_t *)(buf + 3);
+  const uint32_t *id = buf + 3 + HIST_MAX / 4;
+  for (unsigned i = 0; i < buf[2]; i++) {
+    if (slot[i] >= HIST_MAX || used[slot[i]] || id[i] >= wiki.articles) break;   /* (damaged: keep what came before) */
+    used[slot[i]] = 1;
+    hist_slot[nhist_ids] = slot[i];
+    hist_ids[nhist_ids++] = id[i];
+  }
+  STATS->history_count = nhist_ids;
+}
+
+/* the article just opened (art_title is its title) goes on top */
+static void hist_add(uint32_t a) {
+  if (nhist_ids && hist_ids[0] == a) return;     /* (already the newest: nothing to write) */
+  uint32_t t0 = cycles();
+  unsigned k = 0;
+  while (k < nhist_ids && hist_ids[k] != a) k++;
+  int fresh = k == nhist_ids;
+  uint8_t s;
+  if (!fresh) s = hist_slot[k];
+  else if (nhist_ids < HIST_MAX) s = (uint8_t)nhist_ids, k = nhist_ids++;
+  else k = HIST_MAX - 1, s = hist_slot[k];        /* (full: the oldest goes, its slot is reused) */
+  memmove(hist_ids + 1, hist_ids, k * sizeof hist_ids[0]);
+  memmove(hist_slot + 1, hist_slot, k);
+  hist_ids[0] = a;
+  hist_slot[0] = s;
+  static uint32_t hdr[HIST_HDR / 4];
+  memset(hdr, 0, sizeof hdr);
+  memcpy(hdr, "GWH2", 4);
+  hdr[1] = wiki.articles;
+  hdr[2] = nhist_ids;
+  memcpy(hdr + 3, hist_slot, nhist_ids);
+  memcpy(hdr + 3 + HIST_MAX / 4, hist_ids, nhist_ids * sizeof hist_ids[0]);
+  char path[48];
+  hist_path(path);
+  FIL f;
+  UINT w;
+  if (f_open(&f, path, FA_READ | FA_WRITE | FA_OPEN_ALWAYS) == FR_OK) {
+    if (fresh) {
+      static char t[HIST_TITLE];
+      memset(t, 0, sizeof t);
+      unsigned n = 0;
+      while (art_title[n] && n < HIST_TITLE - 1) n++;
+      while (n && art_title[n] && (art_title[n] & 0xC0) == 0x80) n--;   /* (cut on a whole character) */
+      memcpy(t, art_title, n);
+      if (f_lseek(&f, HIST_HDR + (FSIZE_t)s * HIST_TITLE) == FR_OK) f_write(&f, t, HIST_TITLE, &w);
+    }
+    if (f_lseek(&f, 0) == FR_OK) f_write(&f, hdr, HIST_HDR, &w);
+    f_close(&f);
+  }
+  uint32_t t = cycles() - t0;
+  if (t > STATS->hist_save_cycles) STATS->hist_save_cycles = t;
+  STATS->history_count = nhist_ids;
+}
+
+/* the History list keeps the file open and reads each row's title from its slot */
+static FIL hist_f;
+static int hist_open;
+static void hist_title(unsigned i, char *out) {
+  UINT got = 0;
+  out[0] = 0;
+  if (hist_open && f_lseek(&hist_f, HIST_HDR + (FSIZE_t)hist_slot[i] * HIST_TITLE) == FR_OK)
+    f_read(&hist_f, out, HIST_TITLE, &got);
+  out[got == HIST_TITLE ? HIST_TITLE - 1 : 0] = 0;
+  if (!out[0]) fmt_s(out, "?");
+}
+
 static void bookmark_current(void) {
   static char m[400];
   for (unsigned i = 0; i < nbms; i++)
@@ -526,6 +624,7 @@ static int follow_link(void) {
   sec_top[cur_sec] = (uint16_t)top;
   push_place();
   if (!open_article(a)) { message("gbawiki", "The article could not be read.\n\nA: OK"); return 0; }
+  hist_add(a);
   STATS->links_followed++;
   return 1;
 }
@@ -727,7 +826,7 @@ static int search(void) {
       busy("Opening...");
       push_place();
       nhist = 0;                               /* (a new search starts a new history) */
-      if (open_article(res[res_sel].article)) return GO_ARTICLE;
+      if (open_article(res[res_sel].article)) { hist_add(res[res_sel].article); return GO_ARTICLE; }
       message("gbawiki", "The article could not be read.\n\nA: OK");
       redraw = 1;
     }
@@ -746,7 +845,7 @@ static int search(void) {
 /* ---- settings (START+B on the search) ---- */
 static const char *const about_titles[] = {"About gbawiki"};
 static const char *const about_lines[][9] = {
-  {"gbawiki " VERSION " by halimj", "Wikipedia from the SD card.", "", "Text: Wikipedia (CC BY-SA 4.0).",
+  {"gbawiki " VERSION " by halimj", "Wikipedia from the SD card.", "halimj.itch.io", "Text: Wikipedia (CC BY-SA 4.0).",
    "Typing: GBAWriter's (GPL-3.0).", "SD: gbaSD. Inflate: miniz (MIT).", "Font: SuperFW (Latin, Greek,", "Cyrillic).", "Keys: Settings > Controls"},
 };
 
@@ -771,7 +870,7 @@ static const char *const ctl_lines[][9] = {
   {"Up/Down: scroll.", "Left/Right: a page.", "R: the first link, then next.", "L: the last link, then before.",
    "A: follow the link.", "SELECT: the Summary.", "B: the sections.", "START: bookmark the article.", ""},
   {"#Settings > Bookmarks", "A: open the article.", "Hold A + Up/Down: move it.", "START: delete it (asks first).",
-   "B: back.", "", "#Settings", "START+B on the search.", ""},
+   "B: back.", "#Settings > History", "The last 100 articles,", "newest on top. A: open one."},
 };
 
 static char ed_names[WIKI_MAX_EDITIONS][20];
@@ -802,7 +901,7 @@ static void open_edition(int i) {
   ui_message("gbawiki", "Opening the fact file...");
   int r = wiki_open(ed_names[i]);
   STATS->wiki_ok = (uint32_t)r;
-  if (r == WE_OK) bm_load();
+  if (r == WE_OK) { bm_load(); hist_load(); }
   if (r != WE_OK) {
     static char m[200];
     char *o = fmt_s(m, "The fact file ");
@@ -832,9 +931,12 @@ static int choose_fact_file(void) {
   return 1;
 }
 
+/* Settings rows, top to bottom */
+enum { ROW_BOOKMARKS, ROW_HISTORY, ROW_RANDOM, ROW_CONTROLS, ROW_FACT_FILE, ROW_ABOUT, N_ROWS };
+
 static void settings_row(const struct list *l, unsigned i, struct row *o) {
   (void)l;
-  if (i == 0) {
+  if (i == ROW_FACT_FILE) {
     fmt_s(o->text, "Fact file");
     unsigned n = 0;
     const char *t = wiki.label;
@@ -843,10 +945,44 @@ static void settings_row(const struct list *l, unsigned i, struct row *o) {
     memcpy(o->right, t, n);
     o->right[n] = 0;
     if (t[n]) fmt_s(o->right + n, "...");
-  } else if (i == 1) {
+  } else if (i == ROW_BOOKMARKS) {
     fmt_s(o->text, "Bookmarks");
     fmt_u(o->right, nbms);
-  } else fmt_s(o->text, i == 2 ? "Random article" : i == 3 ? "Controls" : "About");
+  } else if (i == ROW_HISTORY) {
+    fmt_s(o->text, "History");
+    fmt_u(o->right, nhist_ids);
+  } else fmt_s(o->text, i == ROW_RANDOM ? "Random article" : i == ROW_CONTROLS ? "Controls" : "About");
+}
+
+static void hist_row(const struct list *l, unsigned i, struct row *o) {
+  (void)l;
+  uint32_t t0 = cycles();
+  hist_title(i, o->text);
+  uint32_t t = cycles() - t0;
+  if (t > STATS->hist_row_cycles) STATS->hist_row_cycles = t;
+}
+
+/* the history: the last 100 opened articles, newest on top; A opens one (1), B back (0) */
+static int history(void) {
+  struct list l = {.title = "History", .count = nhist_ids, .exits = KEY_A | KEY_B, .screen = SCR_HISTORY,
+                   .row = hist_row, .empty = "No articles opened yet.\n\nThe last 100 articles\nyou open are listed here."};
+  for (;;) {
+    l.count = nhist_ids;
+    char path[48];
+    hist_path(path);
+    hist_open = f_open(&hist_f, path, FA_READ) == FR_OK;
+    unsigned k = list_run(&l);
+    if (hist_open) f_close(&hist_f);
+    hist_open = 0;
+    if (k != KEY_A || !nhist_ids) return 0;
+    uint32_t a = hist_ids[l.sel];
+    busy("Opening...");
+    if (!open_article(a)) { message("History", "The article could not be read.\n\nA: OK"); continue; }
+    hist_add(a);
+    STATS->history_opened++;
+    nhist = 0;
+    return 1;
+  }
 }
 
 static void bm_row(const struct list *l, unsigned i, struct row *o) {
@@ -903,6 +1039,7 @@ static int bookmarks(void) {
       message("Bookmarks", "This article is not in\nthis fact file any more.\n\nA: OK");
       continue;
     }
+    hist_add(a);
     nhist = 0;
     return 1;
   }
@@ -910,15 +1047,17 @@ static int bookmarks(void) {
 
 /* Settings: SET_ARTICLE (a random article is open), SET_EDITION (another fact file), SET_NONE. */
 static int settings(void) {
-  struct list l = {.title = "Settings", .count = 5, .exits = KEY_A | KEY_B, .screen = SCR_GW_MENU, .row = settings_row};
+  struct list l = {.title = "Settings", .count = N_ROWS, .exits = KEY_A | KEY_B, .screen = SCR_GW_MENU, .row = settings_row};
   for (;;) {
     if (list_run(&l) != KEY_A) return SET_NONE;
-    if (l.sel == 0) {
+    if (l.sel == ROW_FACT_FILE) {
       if (n_eds < 2) message("Fact file", "Only one fact file is in\n/gbawiki. Copy another one\n(for example another\nlanguage's Wikipedia) there\nto choose it here.\n\nA: OK");
       else if (choose_fact_file()) return SET_EDITION;
-    } else if (l.sel == 1) {
+    } else if (l.sel == ROW_BOOKMARKS) {
       if (bookmarks()) return SET_ARTICLE;
-    } else if (l.sel == 2) {
+    } else if (l.sel == ROW_HISTORY) {
+      if (history()) return SET_ARTICLE;
+    } else if (l.sel == ROW_RANDOM) {
       static uint32_t seed = 0x9E3779B9u;
       seed ^= vblank_count * 2654435761u ^ cycles();
       seed = seed * 1664525u + 1013904223u;
@@ -927,9 +1066,9 @@ static int settings(void) {
       busy("Opening...");
       nhist = 0;
       STATS->randoms++;
-      if (open_article(a)) return SET_ARTICLE;
+      if (open_article(a)) { hist_add(a); return SET_ARTICLE; }
       message("gbawiki", "The article could not be read.\n\nA: OK");
-    } else if (l.sel == 3) {
+    } else if (l.sel == ROW_CONTROLS) {
       ui_pages(ctl_titles, ctl_lines, sizeof ctl_titles / sizeof ctl_titles[0], SCR_GW_CONTROLS);
     } else {
       ui_pages(about_titles, about_lines, 1, SCR_GW_ABOUT);

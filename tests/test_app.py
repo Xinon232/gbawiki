@@ -246,9 +246,9 @@ def t_settings(c):
     check('START+SELECT on the search: no Settings (only START+B)', d['screen'] == SCR['SEARCH'], f"screen {d['screen']}")
     d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+8:DOWN', '+8:DOWN', '+10:A', f'w{SCR["CONTROLS"]}:', '+20:RIGHT', '+20:'))
     check('Settings > Controls (the search results first, then gbawriter\'s typing)', d['screen'] == SCR['CONTROLS'], f"screen {d['screen']}")
-    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+10:A', f'w{SCR["ABOUT"]}:', '+20:'))
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+10:A', f'w{SCR["ABOUT"]}:', '+20:'))
     check('Settings > About', d['screen'] == SCR['ABOUT'], f"screen {d['screen']}")
-    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:A', '+30:'))
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+10:A', '+30:'))
     check('one fact file: Fact file says so', d['screen'] == SCR['MESSAGE'] and d['editions_switched'] == 0, f"screen {d['screen']}")
 
 
@@ -265,7 +265,7 @@ def t_editions(c, second):
     check('next start: the chosen one again, without asking (GBAWIKI.SYS)', d['screen'] == SCR['SEARCH'] and d['articles'] == sw.articles,
           f"screen {d['screen']} articles {d['articles']}")
     other = 1 - pick
-    d = c.run(keys('+90:START+B', f'w{SETTINGS}:', '+20:A', f'w{SCR["EDITION"]}:', '+20:' + ('DOWN' if other > pick else 'UP'), '+10:A',
+    d = c.run(keys('+90:START+B', f'w{SETTINGS}:', '+20:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+10:A', f'w{SCR["EDITION"]}:', '+20:' + ('DOWN' if other > pick else 'UP'), '+10:A',
                    f'w{SCR["SEARCH"]}:', '+30:'), img=img)
     check('Settings > Fact file switches to the other one', d['articles'] == c.wiki.articles and d['editions_switched'] == 1,
           f"articles {d['articles']} switched {d['editions_switched']}")
@@ -289,26 +289,84 @@ def t_bookmarks(c):
     check('START bookmarks the article (once; the second START: already bookmarked)', bm == b'ABBA\n', repr(bm))
     t = pick_article(c)[0]
     c.run(keys('+60:', open_article(t), '+20:START', f'w{SCR["MESSAGE"]}:', '+20:A', '+30:'), img=img)
-    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+10:A', f'w{SCR["BOOKMARKS"]}:', '+30:'), img=img)
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:A', f'w{SCR["BOOKMARKS"]}:', '+30:'), img=img)
     check('Settings > Bookmarks lists them (2)', d['screen'] == SCR['BOOKMARKS'] and d['count'] == 2 and d['bookmarks'] == 2,
           f"screen {d['screen']} count {d['count']}")
-    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+10:A', f'w{SCR["BOOKMARKS"]}:', '+20:A', '+60:'), img=img)
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:A', f'w{SCR["BOOKMARKS"]}:', '+20:A', '+60:'), img=img)
     check('A on a bookmark opens the article', d['screen'] == SCR['ARTICLE'] and d['article'] == ab, f"screen {d['screen']} article {d['article']}")
-    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+10:A', f'w{SCR["BOOKMARKS"]}:', '+20:A:10', '+0:A+DOWN:4', '+0:A:10', '+40:'), img=img)
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:A', f'w{SCR["BOOKMARKS"]}:', '+20:A:10', '+0:A+DOWN:4', '+0:A:10', '+40:'), img=img)
     bm = common.card_read(img, f'/gbawiki/{c.name}.bmk', c.work)
     check('A held + Down moves the bookmark down (saved), the list stays open', d['screen'] == SCR['BOOKMARKS'] and d['sel'] == 1
           and d['bookmarks_moved'] == 1 and bm == f'{t}\nABBA\n'.encode(), f"screen {d['screen']} sel {d['sel']} file {bm!r}")
-    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+10:A', f'w{SCR["BOOKMARKS"]}:', '+20:DOWN', '+10:A:10', '+0:A+UP:4', '+0:A:10', '+40:'), img=img)
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:A', f'w{SCR["BOOKMARKS"]}:', '+20:DOWN', '+10:A:10', '+0:A+UP:4', '+0:A:10', '+40:'), img=img)
     bm = common.card_read(img, f'/gbawiki/{c.name}.bmk', c.work)
     check('A held + Up moves it back up', d['sel'] == 0 and bm == b'ABBA\n' + (t + '\n').encode(), f"sel {d['sel']} file {bm!r}")
-    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+10:A', f'w{SCR["BOOKMARKS"]}:', '+20:START', f'w{SCR["CONFIRM"]}:',
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:A', f'w{SCR["BOOKMARKS"]}:', '+20:START', f'w{SCR["CONFIRM"]}:',
                    '+20:A', f'w{SCR["BOOKMARKS"]}:', '+30:'), img=img)
     check('START on a bookmark asks; No keeps it', d['count'] == 2 and d['bookmarks_deleted'] == 0, f"count {d['count']}")
-    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+10:A', f'w{SCR["BOOKMARKS"]}:', '+20:START', f'w{SCR["CONFIRM"]}:',
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:A', f'w{SCR["BOOKMARKS"]}:', '+20:START', f'w{SCR["CONFIRM"]}:',
                    '+20:DOWN', '+10:A', f'w{SCR["BOOKMARKS"]}:', '+30:'), img=img)
     bm = common.card_read(img, f'/gbawiki/{c.name}.bmk', c.work)
     check('Yes deletes it (saved on the card)', d['count'] == 1 and bm == (t + '\n').encode(), f"count {d['count']} file {bm!r}")
     common.make_card(img, c.work, editions=[(c.edition, c.name)])      # (a clean card for the other tests)
+
+
+def hist_ids(h):
+    """The article numbers in a history file (newest first), or None."""
+    if not h or len(h) < 512 or h[:4] != b'GWH2':
+        return None
+    n, = struct.unpack_from('<I', h, 8)
+    return list(struct.unpack_from(f'<{n}I', h, 112))
+
+
+def hist_titles(h):
+    n, = struct.unpack_from('<I', h, 8)
+    return [h[512 + 128 * s:512 + 128 * s + 128].split(b'\0')[0].decode() for s in h[12:12 + n]]
+
+
+def t_history(c):
+    img = common.make_card(c.work / 'card-hist0.img', c.work, editions=[(c.edition, c.name)])   # (its own card: an empty history)
+    t = pick_article(c)[0]
+    ab = c.aid('ABBA')
+    c.run(keys('+60:', open_article(t), '+30:'), img=img)
+    d = c.run(keys('+60:', open_article('abba'), '+30:'), img=img)
+    h = common.card_read(img, f'/gbawiki/{c.name}.hst', c.work)
+    ids = hist_ids(h)
+    check('opened articles are saved in the history, newest first', ids == [ab, c.aid(t)] and d['history_count'] == 2
+          and hist_titles(h) == ['ABBA', c.wiki.record(c.aid(t))[0]], repr(ids))
+    sv = d['hist_save_cycles']
+    check(f'saving the history takes {sv / 16.78e3:.1f} ms (opening the article: {d["open_cycles_max"] / 16.78e3:.1f} ms)',
+          sv < 16.78e6 * 0.05, f'{sv} cycles')
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+10:A', f'w{SCR["HISTORY"]}:', '+30:'), img=img)
+    check('Settings > History lists them (2), newest on top', d['screen'] == SCR['HISTORY'] and d['count'] == 2 and d['sel'] == 0,
+          f"screen {d['screen']} count {d['count']}")
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+10:A', f'w{SCR["HISTORY"]}:', '+20:DOWN', '+10:A', '+60:'), img=img)
+    check('A opens an article from the history', d['history_opened'] == 1 and d['article'] == c.aid(t)
+          and d['screen'] in (SCR['ARTICLE'], SCR['READER']), f"opened {d['history_opened']} article {d['article']}")
+    h = common.card_read(img, f'/gbawiki/{c.name}.hst', c.work)
+    check('... and it moves to the top', hist_ids(h) == [c.aid(t), ab], repr(hist_ids(h)))
+    # a full history (100): the oldest goes; paging through the full list stays quick
+    full = [i for i in range(1, c.wiki.articles, max(1, c.wiki.articles // 120)) if i != ab][:100]
+    img2 = c.work / 'card-hist.img'
+    slots = list(range(99, -1, -1))   # (slots in another order than the list)
+    hf = bytearray(512 + 128 * 100)
+    hf[:12] = b'GWH2' + struct.pack('<II', c.wiki.articles, 100)
+    hf[12:112] = bytes(slots)
+    hf[112:512] = struct.pack('<100I', *full)
+    for i, a in enumerate(full):
+        tt = c.wiki.record(a)[0].encode()[:127]
+        hf[512 + 128 * slots[i]:512 + 128 * slots[i] + len(tt)] = tt
+    common.make_card(img2, c.work, editions=[(c.edition, c.name)], extra={f'/gbawiki/{c.name}.hst': bytes(hf)})
+    d = c.run(keys('+60:', open_article('abba'), '+30:'), img=img2)
+    h = common.card_read(img2, f'/gbawiki/{c.name}.hst', c.work)
+    ids = hist_ids(h)
+    tl = hist_titles(h)
+    check('a full history keeps 100: the new one on top, the oldest gone (its slot reused)', len(ids) == 100 and ids[0] == ab
+          and ids[1:] == full[:99] and tl[0] == 'ABBA' and tl[1] == c.wiki.record(full[0])[0], f'{len(ids)} {ids[:2]} {tl[:2]}')
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+10:A', f'w{SCR["HISTORY"]}:', *(['+12:RIGHT'] * 12), '+30:'), img=img2)
+    rc = d['hist_row_cycles']
+    check(f'100 entries: the list pages to the end; a row takes {rc / 16.78e3:.1f} ms at most', d['count'] == 100 and d['sel'] >= 90
+          and rc < 16.78e6 * 0.02, f"count {d['count']} sel {d['sel']} {rc} cycles")
 
 
 def t_fold(c):
@@ -322,7 +380,7 @@ def t_fold(c):
 
 
 TESTS = dict(boot=lambda c: boot(c), search=t_search, cursor=t_results_cursor, fold=t_fold, reader=t_reader, links=t_links, display=t_display,
-             settings=t_settings, bookmarks=t_bookmarks, models=t_models)
+             settings=t_settings, bookmarks=t_bookmarks, history=t_history, models=t_models)
 
 
 def main():

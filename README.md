@@ -31,10 +31,14 @@ changes it later.
 - **An article**: A opens a section, L opens the one you read last, B goes
   back (to the previous article after a link, else to the search). START
   bookmarks it.
-- **Settings**: Fact file (choose another one, for example another
-  language's Wikipedia), Bookmarks (A opens one, A held + Up / Down moves
-  it, START deletes it after asking), Random article, Controls (every key,
-  the search results first, then gbawriter's typing), About.
+- **Settings**: Bookmarks (A opens one, A held + Up / Down moves it, START
+  deletes it after asking), History (the last 100 articles you opened,
+  newest on top; A opens one), Random article, Controls (every key, the
+  search results first, then gbawriter's typing), Fact file (choose another
+  one, for example another language's Wikipedia), About.
+- **Saved on the card** (in `/gbawiki`): `GBAWIKI.SYS` (the fact file you
+  chose), and per fact file `NAME.bmk` (bookmarks, plain text) and
+  `NAME.hst` (history).
 - **Reading**: Up / Down scroll, Left / Right a page. R picks the first
   link on the screen, then the next; L the last, then the one before; A
   follows it. SELECT goes to the Summary. B closes the reader; L on the
