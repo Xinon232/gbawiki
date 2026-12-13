@@ -19,7 +19,7 @@
 #include "wiki.h"
 #include "writer_glue.h"
 
-#define VERSION "1.8"
+#define VERSION "1.9"
 #define C_LINK RGB15(0, 6, 20)        /* link text */
 #define C_ULINE RGB15(16, 22, 31)     /* its underline */
 #define C_LABEL RGB15(12, 12, 12)     /* Facts labels */
@@ -820,10 +820,12 @@ static int search(void) {
   input_reset();
   if (!searched || strcmp(typed_shown, writer_text())) { strcpy(typed_shown, writer_text()); do_search(typed_shown); searched = 1; }
   draw_search();
+  unsigned stale = input_held;               /* keys still down from the last screen (B that closed an article) */
   for (;;) {
     ui_wait_frame();
     unsigned pr = input_frame();             /* (a tap the busy screen missed still counts: input_frame saw it) */
-    unsigned f = writer_frame((uint16_t)(input_held | pr));
+    stale &= input_held;                     /* until released, they do not type (B would delete a letter) */
+    unsigned f = writer_frame((uint16_t)((input_held | pr) & ~stale));
     int redraw = 0;
     if (f & WRITER_TEXT) {
       if (strcmp(typed_shown, writer_text())) { strcpy(typed_shown, writer_text()); do_search(typed_shown); }

@@ -136,6 +136,11 @@ def t_search(c):
     check('START+Down twice picks the 3rd result', d['screen'] == SCR['ARTICLE'] and (aid is None or d['article'] == aid),
           f"screen {d['screen']} article {d['article']} want {want}")
 
+    for hold in (2, 12):
+        d = c.run(keys('+60:', open_article('abba'), '+20:', f'+1:B:{hold}', f'w{SCR["SEARCH"]}:', '+30:'))
+        check(f'B ({hold} frames) back to the search keeps "abba" (no letter deleted)',
+              d['screen'] == SCR['SEARCH'] and d['typed_len'] == 4, f"screen {d['screen']} typed {d['typed_len']}")
+
 
 def t_reader(c):
     t, links, secs = c.wiki.record(c.aid('ABBA'))
