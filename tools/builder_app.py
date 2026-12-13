@@ -27,8 +27,12 @@ HERE = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
 sys.path.insert(0, str(HERE))
 import build_wiki  # noqa: E402
 
-VERSION = '1.0.1'
-DUMP = 'https://dumps.wikimedia.org/{c}wiki/latest/{c}wiki-latest-pages-articles.xml.bz2'
+VERSION = '1.1'
+# The multistream dump (the same articles, in small independent bz2 streams) and its index: the workers
+# unpack the streams in parallel, and the build reads the dump while it downloads.
+DUMP = 'https://dumps.wikimedia.org/{c}wiki/latest/{c}wiki-latest-pages-articles-multistream.xml.bz2'
+INDEX = 'https://dumps.wikimedia.org/{c}wiki/latest/{c}wiki-latest-pages-articles-multistream-index.txt.bz2'
+CONNECTIONS = 2   # (dumps.wikimedia.org slows each connection down; two at once roughly double the speed)
 # (code, name): Wikipedias in scripts gbawiki's font has (Latin, Greek, Cyrillic)
 WIKIS = [
     ('simple', 'Simple English'), ('en', 'English'), ('de', 'German'), ('fr', 'French'), ('es', 'Spanish'),
@@ -37,8 +41,8 @@ WIKIS = [
     ('ro', 'Romanian'), ('tr', 'Turkish'), ('ca', 'Catalan'), ('id', 'Indonesian'), ('vi', 'Vietnamese'),
     ('el', 'Greek'), ('ru', 'Russian'), ('uk', 'Ukrainian'), ('bg', 'Bulgarian'), ('sr', 'Serbian'),
 ]
-CARD = 0.52      # card size / dump size (Simple English: 360 MB -> 183 MB)
-CARD_INTRO = 0.12
+CARD = 0.47      # card size / dump size (Simple English: 392 MB multistream dump -> 184 MB)
+CARD_INTRO = 0.11
 
 
 def gb(n):
@@ -75,6 +79,164 @@ def head(code):
         return 0, None
 
 
+class Download:
+    """URL into DEST over CONNECTIONS connections at once, each fetching its own part of the file. The file
+    is DEST.part until done; DEST.part.json remembers each part's progress, so a stopped download goes on
+    where it stopped. wait(a, b, stop) lets the build read bytes a..b as soon as they are there."""
+
+    def __init__(self, url, dest, conns=CONNECTIONS):
+        self.url, self.dest, self.conns = url, Path(dest), conns
+        self.part = self.dest.with_name(self.dest.name + '.part')
+        self.meta = self.dest.with_name(self.dest.name + '.part.json')
+        self.cv = threading.Condition()
+        self.error = None
+        self.threads = []
+        self.segs = []
+        self.total = 0
+
+    def start(self, stop):
+        r = urllib.request.urlopen(urllib.request.Request(self.url, method='HEAD', headers={'User-Agent': 'gbawiki-builder'}),
+                                   timeout=60, context=TLS)
+        self.total = int(r.headers.get('Content-Length', 0))
+        ranges = r.headers.get('Accept-Ranges', '') == 'bytes' and self.total > 0
+        try:
+            m = json.loads(self.meta.read_text())
+            if m['url'] != self.url or m['total'] != self.total or not ranges or self.part.stat().st_size != self.total:
+                raise ValueError
+            self.segs = m['segs']
+        except Exception:
+            n = self.conns if ranges else 1
+            with open(self.part, 'wb') as f:
+                if self.total:
+                    f.truncate(self.total)
+            step = -(-self.total // n) if self.total else 0
+            self.segs = [[i * step, min(self.total, (i + 1) * step) if self.total else 0, 0] for i in range(n)]
+            self.save()
+        for i, (lo, hi, done) in enumerate(self.segs):
+            if not hi or lo + done < hi:
+                t = threading.Thread(target=self.fetch, args=(i, stop, ranges), daemon=True)
+                t.start()
+                self.threads.append(t)
+
+    def save(self):
+        self.meta.write_text(json.dumps({'url': self.url, 'total': self.total, 'segs': self.segs}))
+
+    def fetch(self, i, stop, ranges):
+        tries = 0
+        while True:
+            lo, hi, done = self.segs[i]
+            if hi and lo + done >= hi:
+                return
+            try:
+                h = {'User-Agent': 'gbawiki-builder'}
+                if ranges:
+                    h['Range'] = f'bytes={lo + done}-{hi - 1}'
+                with urllib.request.urlopen(urllib.request.Request(self.url, headers=h), timeout=60, context=TLS) as r, \
+                        open(self.part, 'r+b') as f:
+                    if ranges and r.status != 206:
+                        raise RuntimeError('the server sent the whole file instead of a part')
+                    f.seek(lo + done)
+                    last = time.time()
+                    while True:
+                        if stop():
+                            raise KeyboardInterrupt('cancelled')
+                        b = r.read(1 << 18)
+                        if not b:
+                            break
+                        f.write(b)
+                        f.flush()
+                        with self.cv:
+                            self.segs[i][2] += len(b)
+                            if not self.total:
+                                self.segs[i][1] = self.segs[i][2]
+                            self.cv.notify_all()
+                        if time.time() - last > 2:
+                            with self.cv:
+                                self.save()
+                            last = time.time()
+                with self.cv:
+                    self.save()
+                if not ranges or self.segs[i][0] + self.segs[i][2] >= hi:
+                    return
+                raise RuntimeError('the connection ended early')
+            except KeyboardInterrupt as ex:
+                with self.cv:
+                    self.error = self.error or ex
+                    self.save()
+                    self.cv.notify_all()
+                return
+            except Exception as ex:
+                tries += 1
+                if tries > 5:
+                    with self.cv:
+                        self.error = self.error or ex
+                        self.save()
+                        self.cv.notify_all()
+                    return
+                time.sleep(2 * tries)
+
+    def have(self):
+        with self.cv:
+            return sum(s[2] for s in self.segs)
+
+    def complete(self):
+        with self.cv:
+            return all(s[1] and s[2] >= s[1] - s[0] for s in self.segs) if self.total else \
+                all(not t.is_alive() for t in self.threads) and self.error is None
+
+    def upto(self, a):
+        """How far the bytes from a on are there without a gap."""
+        pos = a
+        for lo, hi, done in self.segs:
+            if lo <= pos < (hi or lo + done):
+                if pos >= lo + done:
+                    return pos
+                pos = lo + done
+                if lo + done < hi:
+                    return pos
+        return pos
+
+    def wait(self, a, b, stop):
+        with self.cv:
+            while self.upto(a) < b:
+                if self.error:
+                    raise self.error if isinstance(self.error, KeyboardInterrupt) else RuntimeError(f'The download stopped ({self.error}). Press Build again: it goes on where it stopped.')
+                if stop():
+                    raise KeyboardInterrupt('cancelled')
+                if self.total == 0 and all(not t.is_alive() for t in self.threads):
+                    return
+                self.cv.wait(0.5)
+
+    def join(self, stop):
+        for t in self.threads:
+            while t.is_alive():
+                if stop():
+                    raise KeyboardInterrupt('cancelled')
+                t.join(0.5)
+        if self.error:
+            raise self.error if isinstance(self.error, KeyboardInterrupt) else RuntimeError(f'The download stopped ({self.error}). Press Build again: it goes on where it stopped.')
+
+    def finish(self, keep):
+        """Done: the file becomes DEST (keep) or is deleted."""
+        self.meta.unlink(missing_ok=True)
+        if keep:
+            self.part.replace(self.dest)
+        else:
+            remove(self.part)
+
+
+def remove(path, say=None):
+    for _ in range(10):        # (Windows: a virus scanner may still hold the file a moment)
+        try:
+            Path(path).unlink(missing_ok=True)
+            return True
+        except OSError:
+            time.sleep(1)
+    if say:
+        say(f'Could not delete {Path(path).name}; you can delete it yourself.')
+    return False
+
+
 def download(url, dest, progress, stop):
     """Downloads url to dest (continues a .part left by an earlier try); progress(done, total)."""
     part = dest.with_name(dest.name + '.part')
@@ -98,9 +260,10 @@ def download(url, dest, progress, stop):
     part.replace(dest)
 
 
-def build_one(dump, out, fname, label, intro, log, stop, jobs=None):
+def build_one(dump, out, fname, label, intro, log, stop, jobs=None, index=None, ready=None, size=0):
     a = types.SimpleNamespace(dump=str(dump), out=str(out), name=fname, intro=intro, limit=0,
-                              jobs=jobs or max(1, (os.cpu_count() or 2) - 1), no_dict=False, label=label)
+                              jobs=jobs or max(1, os.cpu_count() or 2), no_dict=False, label=label,
+                              index=str(index) if index else None, ready=ready, size=size)
     try:
         return build_wiki.build(a, log=log, stop=stop)
     except BaseException:
@@ -225,45 +388,61 @@ def app(smoke=None):
                 when = info.get(code, (0, None))[1]
                 fname, label = edition(code, name, intro.get(), when)
                 tag = f'{name} ({k + 1} of {len(jobs)})'
-                dump = Path(own_dump) if own_dump else out / f'{code}wiki-latest-pages-articles.xml.bz2'
-                if not own_dump and not dump.exists():
-                    need = info.get(code, (0,))[0] * (1 + CARD)
-                    free = shutil.disk_usage(out).free
-                    if need and free < need:
-                        raise RuntimeError(f'Not enough space for {name}: it needs about {gb(need)}, {gb(free)} are free in {out}.')
-                    say(f'Downloading {name} Wikipedia...')
-                    t0 = time.time()
-
-                    def prog(done, tot, t0=t0, tag=tag):
-                        speed = done / max(1, time.time() - t0)
-                        q.append(('bar', (done / max(1, tot), f'{tag}: downloading {gb(done)} of {gb(tot)} ({gb(speed)}/s)')))
-                    download(DUMP.format(c=code), dump, prog, lambda: state['stop'])
-                say(f'Building {label}...')
+                index = None
+                dl = None
+                if own_dump:
+                    dump = Path(own_dump)
+                    idx = dump.with_name(dump.name.replace('.xml.bz2', '-index.txt.bz2'))
+                    index = idx if 'multistream' in dump.name and idx.exists() else None
+                else:
+                    dump = out / f'{code}wiki-latest-pages-articles-multistream.xml.bz2'
+                    index = out / f'{code}wiki-latest-pages-articles-multistream-index.txt.bz2'
+                    if not index.exists():
+                        say(f'Downloading the index of {name} Wikipedia...')
+                        download(INDEX.format(c=code), index, lambda d, t: None, lambda: state['stop'])
+                    if not dump.exists():
+                        need = info.get(code, (0,))[0] * (1 + CARD)
+                        free = shutil.disk_usage(out).free
+                        if need and free < need:
+                            raise RuntimeError(f'Not enough space for {name}: it needs about {gb(need)}, {gb(free)} are free in {out}.')
+                        dl = Download(DUMP.format(c=code), dump)
+                        dl.start(lambda: state['stop'])
+                        say(f'Downloading and building {label} at the same time...')
+                if dl is None:
+                    say(f'Building {label}...')
                 t1 = time.time()
                 stopper = threading.Event()
 
-                def watch(tag=tag, t1=t1):
+                def watch(tag=tag, t1=t1, dl=dl):
                     while not stopper.is_set():
                         f = build_wiki.read_fraction()
                         el = time.time() - t1
                         left = f'{(el / f - el) / 60:.0f} min left' if f > 0.02 else ''
-                        q.append(('bar', (f, f'{tag}: building, {f * 100:.0f} % {left}')))
+                        if dl is not None and not dl.complete():
+                            got = dl.have()
+                            text = (f'{tag}: downloading {gb(got)} of {gb(dl.total)} ({gb(got / max(1, el))}/s), '
+                                    f'built {f * 100:.0f} %')
+                        else:
+                            text = f'{tag}: building, {f * 100:.0f} % {left}'
+                        q.append(('bar', (f, text)))
                         time.sleep(1)
                 threading.Thread(target=watch, daemon=True).start()
                 try:
-                    build_one(dump, out, fname, label, intro.get(), say, lambda: state['stop'])
+                    if dl is not None:
+                        build_one(dl.part, out, fname, label, intro.get(), say, lambda: state['stop'], index=index,
+                                  ready=dl.wait, size=dl.total)
+                        dl.join(lambda: state['stop'])
+                    else:
+                        build_one(dump, out, fname, label, intro.get(), say, lambda: state['stop'], index=index)
                 finally:
                     stopper.set()
                 made.append(label)
-                if delete.get() and not own_dump:
-                    for _ in range(10):        # (Windows: a virus scanner may still hold the file a moment)
-                        try:
-                            dump.unlink(missing_ok=True)
-                            break
-                        except OSError:
-                            time.sleep(1)
-                    else:
-                        say(f'Could not delete {dump.name}; you can delete it yourself.')
+                if dl is not None:
+                    dl.finish(keep=not delete.get())
+                elif delete.get() and not own_dump:
+                    remove(dump, say)
+                if delete.get() and not own_dump and index is not None:
+                    remove(index, say)
                 q.append(('bar', (1, f'{tag}: done')))
             q.append(('done', f'Done: {", ".join(made)}.\n\nCopy the files from\n{out}\ninto the folder /gbawiki on your SD card '
                               '(make it if it is not there).'))
@@ -312,12 +491,78 @@ def app(smoke=None):
     root.mainloop()
 
 
+def same_files(a, b):
+    fa, fb = sorted(p.name for p in Path(a).iterdir()), sorted(p.name for p in Path(b).iterdir())
+    return fa == fb and all((Path(a) / n).read_bytes() == (Path(b) / n).read_bytes() for n in fa)
+
+
+def serve(path, delay=0.0):
+    """A local HTTP server for PATH with Range support (each 64 KiB sent after DELAY s): (url, server)."""
+    import http.server
+    data = Path(path).read_bytes()
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def head(self):
+            rng = self.headers.get('Range')
+            lo, hi = 0, len(data) - 1
+            if rng:
+                a, b = rng.split('=')[1].split('-')
+                lo, hi = int(a), int(b) if b else len(data) - 1
+            self.send_response(206 if rng else 200)
+            self.send_header('Accept-Ranges', 'bytes')
+            self.send_header('Content-Length', str(hi - lo + 1))
+            self.end_headers()
+            return lo, hi
+
+        def do_HEAD(self):
+            self.head()
+
+        def do_GET(self):
+            lo, hi = self.head()
+            try:
+                for i in range(lo, hi + 1, 65536):
+                    time.sleep(delay)
+                    self.wfile.write(data[i:min(hi + 1, i + 65536)])
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return f'http://127.0.0.1:{srv.server_address[1]}/dump', srv
+
+
 def self_test(d):
     import read_wiki
     d = Path(d)
     d.mkdir(parents=True, exist_ok=True)
     out = d / 'edition'
     files = build_one(HERE / 'sample-pages.xml.bz2', out, 'testwiki', 'Test Wikipedia', False, lambda s: None, lambda: False, jobs=2)
+    # the multistream path: the same files, read straight from the file and while it downloads
+    ms, idx = d / 'sample-ms.xml.bz2', d / 'sample-ms-index.txt.bz2'
+    build_wiki.make_multistream(HERE / 'sample-pages.xml.bz2', ms, idx, per=20)
+    build_one(ms, d / 'ms', 'testwiki', 'Test Wikipedia', False, lambda s: None, lambda: False, jobs=2, index=idx)
+    url, srv = serve(ms, delay=0.1)
+    got = d / 'dl' / 'sample-ms.xml.bz2'
+    got.parent.mkdir(exist_ok=True)
+    first = Download(url, got)                     # stopped part way, then started again: goes on
+    t_stop = time.time() + 0.4
+    first.start(lambda: time.time() > t_stop)
+    try:
+        first.join(lambda: False)
+    except KeyboardInterrupt:
+        pass
+    part_before = sum(s[2] for s in json.loads(first.meta.read_text())['segs'])
+    dl = Download(url, got)
+    dl.start(lambda: False)
+    t0 = time.time()
+    build_one(dl.part, d / 'piped', 'testwiki', 'Test Wikipedia', False, lambda s: None, lambda: False, jobs=2, index=idx,
+              ready=dl.wait, size=dl.total)
+    dl.join(lambda: False)
+    dl.finish(keep=True)
+    srv.shutdown()
     w = read_wiki.Wiki(out, 'testwiki')
     ok = 0
     for aid in range(w.articles):
@@ -327,10 +572,14 @@ def self_test(d):
     hit = w.find(build_wiki.fold('April'), 1)
     rep = {'files': [f.name for f in files], 'articles': w.articles, 'readable': ok, 'label': w.label, 'fold': w.fold,
            'find_april': bool(hit and hit[0][1] == 'April'), 'packaged': bool(getattr(sys, 'frozen', False)),
-           'tls_certificates': TLS.cert_store_stats().get('x509_ca', 0)}
+           'tls_certificates': TLS.cert_store_stats().get('x509_ca', 0),
+           'multistream_same': same_files(out, d / 'ms'), 'piped_same': same_files(out, d / 'piped'),
+           'download_same': got.read_bytes() == ms.read_bytes(), 'connections': len(dl.segs),
+           'resumed_from': part_before, 'download_size': dl.total}
     (d / 'self-test.json').write_text(json.dumps(rep, indent=1))
     print(json.dumps(rep))
-    if not (w.articles > 100 and ok == w.articles and rep['find_april'] and w.fold == 2):
+    if not (w.articles > 100 and ok == w.articles and rep['find_april'] and w.fold == 2 and rep['multistream_same']
+            and rep['piped_same'] and rep['download_same'] and 0 < part_before < dl.total and len(dl.segs) == CONNECTIONS):
         sys.exit(1)
 
 

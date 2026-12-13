@@ -6,7 +6,7 @@ first), read it, follow links. Runs on SuperCard SD, EZ-Flash Omega and
 EverDrive GBA (gbaSD).
 
 - `roms/gbawiki.gba`: the app (1.1)
-- `tools/builder_app.py`: the builder program (Windows, Linux): tick the Wikipedias you want, it downloads
+- `tools/builder_app.py`: the builder program (Windows, Mac, Linux): tick the Wikipedias you want, it downloads
   and builds their fact files (`tools/package_builder.py` packages it)
 - `tools/build_wiki.py`: a Wikipedia dump (`*-pages-articles.xml.bz2`) ->
   an edition (the card files)
@@ -46,6 +46,11 @@ changes it later.
 
 ## Making an edition
 
-    python3 tools/build_wiki.py simplewiki-latest-pages-articles.xml.bz2 OUT --name simplewiki --jobs 4
+    python3 tools/build_wiki.py simplewiki-latest-pages-articles-multistream.xml.bz2 OUT --name simplewiki \
+        --index simplewiki-latest-pages-articles-multistream-index.txt.bz2
+
+With the multistream dump's index the workers unpack the dump in parallel
+(without it, one process unpacks it). The builder program (1.1) downloads
+over two connections and builds while it downloads.
 
 Credits and licences: [NOTICES.md](NOTICES.md). Wikipedia text: CC BY-SA 4.0.

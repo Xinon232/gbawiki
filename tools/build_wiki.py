@@ -14,7 +14,7 @@ Card files (little-endian), described in docs/FORMAT.md:
   NAME.blk       per compressed block: u16 part, u16 compressed size, u32 offset
   NAME-NNN.dat   compressed blocks (raw deflate, 32 KiB each, shared dictionary)
 """
-import argparse, bz2, html, multiprocessing as mp, os, re, struct, sys, time, unicodedata, zlib
+import argparse, bz2, collections, html, multiprocessing as mp, os, re, struct, sys, time, unicodedata, zlib
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -512,14 +512,89 @@ def work(item):
     return title, record(title, secs[:255], links)
 
 
+def task(t):
+    """A worker's share: ('pages', [(title, redirect target, wikitext)]) or ('streams', bz2 bytes of whole
+    multistream streams, intro). -> [(title, redirect target or None, record or None)] in dump order."""
+    if t[0] == 'pages':
+        items, intro = t[1], t[2]
+    else:
+        items, intro = list(stream_pages(t[1])), t[2]
+    out = []
+    for title, target, text in items:
+        if target is not None:
+            out.append((title, target, None))
+        else:
+            out.append((title, None, work((title, text, intro))[1]))
+    return out
+
+
+def stream_pages(data):
+    """The articles (namespace 0) in bz2 bytes holding one or more whole multistream streams."""
+    xml = []
+    while data:
+        d = bz2.BZ2Decompressor()
+        xml.append(d.decompress(data))
+        data = d.unused_data
+    x = b''.join(xml).replace(b'</mediawiki>', b'')
+    root = ET.fromstring(b'<r>' + x + b'</r>')
+    for el in root.iter('page'):
+        if el.findtext('ns') == '0':
+            red = el.find('redirect')
+            yield (el.findtext('title') or '', red.get('title') if red is not None else None,
+                   el.findtext('revision/text') or '')
+
+
+def deflate_block(chunk, zdict):
+    c = zlib.compressobj(9, zlib.DEFLATED, -15, 9, zlib.Z_DEFAULT_STRATEGY, zdict=zdict) if zdict \
+        else zlib.compressobj(9, zlib.DEFLATED, -15, 9)
+    return c.compress(chunk) + c.flush()
+
+
+def stream_offsets(index):
+    """The start of every stream in a multistream dump, from its index (...-multistream-index.txt.bz2)."""
+    offs = set()
+    with (bz2.open(index, 'rt', encoding='utf-8') if str(index).endswith('.bz2') else open(index, encoding='utf-8')) as f:
+        for line in f:
+            k = line.find(':')
+            if k > 0:
+                offs.add(int(line[:k]))
+    return sorted(offs)
+
+
+def make_multistream(src, dst, index, per=100):
+    """A multistream copy of a plain dump (tests): header stream, streams of PER pages, footer; and its index."""
+    x = bz2.open(src).read() if str(src).endswith('.bz2') else open(src, 'rb').read()
+    first = x.index(b'<page>')
+    end = x.rindex(b'</page>') + len(b'</page>')
+    head, tail = x[:first], x[end:]
+    pages = re.findall(rb'<page>.*?</page>', x[first:end], re.S)
+    lines = []
+    with open(dst, 'wb') as f:
+        f.write(bz2.compress(head))
+        for i in range(0, len(pages), per):
+            at = f.tell()
+            for pg in pages[i:i + per]:
+                m = re.search(rb'<title>(.*?)</title>', pg, re.S)
+                lines.append(f'{at}:{i}:{html.unescape(m.group(1).decode())}\n')
+            f.write(bz2.compress(b'\n'.join(pages[i:i + per]) + b'\n'))
+        f.write(bz2.compress(tail))
+    with bz2.open(index, 'wt', encoding='utf-8') as f:
+        f.writelines(lines)
+
+
 # ---------------------------------------------------------------- dump reading
 
 _RAW = None    # the dump file being read (read_fraction())
 _POOL = None   # the worker processes of the build running (the builder app stops them on Cancel)
 
 
+_MS = None    # [bytes done, bytes in all] of a multistream build
+
+
 def read_fraction():
     """How much of the dump the running build has read (0..1)."""
+    if _MS:
+        return _MS[0] / max(1, _MS[1])
     try:
         return _RAW.tell() / max(1, os.fstat(_RAW.fileno()).st_size)
     except Exception:
@@ -556,8 +631,9 @@ def pages(path):
 class Blocks:
     """The text stream cut into 32 KiB blocks, each raw-deflated with the shared dictionary, into 1 GB parts."""
 
-    def __init__(self, out, name, zdict):
+    def __init__(self, out, name, zdict, pool=None, ahead=8):
         self.out, self.name, self.zdict = out, name, zdict
+        self.pool, self.ahead, self.pending = pool, ahead, collections.deque()   # (blocks compressed by the workers, in order)
         self.buf = bytearray()
         self.pos = 0                                   # bytes of the stream so far
         self.table = []
@@ -574,9 +650,17 @@ class Blocks:
         return at
 
     def flush(self, chunk):
-        c = zlib.compressobj(9, zlib.DEFLATED, -15, 9, zlib.Z_DEFAULT_STRATEGY, zdict=self.zdict) if self.zdict \
-            else zlib.compressobj(9, zlib.DEFLATED, -15, 9)
-        z = c.compress(chunk) + c.flush()
+        if self.pool is None:
+            return self.put(len(chunk), deflate_block(chunk, self.zdict))
+        self.pending.append((len(chunk), self.pool.apply_async(deflate_block, (chunk, self.zdict))))
+        self.drain(self.ahead)
+
+    def drain(self, keep=0):
+        while self.pending and (len(self.pending) > keep or self.pending[0][1].ready()):
+            n, r = self.pending.popleft()
+            self.put(n, r.get())
+
+    def put(self, n, z):
         if self.part_size + len(z) > PART_MAX:
             if self.f:
                 self.f.close()
@@ -587,13 +671,14 @@ class Blocks:
         assert len(z) < 65536
         self.f.write(z)
         self.part_size += len(z)
-        self.raw += len(chunk)
+        self.raw += n
         self.packed += len(z)
 
     def close(self):
         if self.buf:
             self.flush(bytes(self.buf))
             self.buf.clear()
+        self.drain()
         if self.f:
             self.f.close()
 
@@ -648,6 +733,8 @@ def main(argv=None):
     ap.add_argument('--jobs', type=int, default=mp.cpu_count())
     ap.add_argument('--no-dict', action='store_true')
     ap.add_argument('--label', default='', help='the name gbawiki shows, e.g. "Simple English Wikipedia"')
+    ap.add_argument('--index', default='', help='a multistream dump\'s index (...-multistream-index.txt.bz2): '
+                    'the workers then unpack the dump in parallel')
     build(ap.parse_args(argv))
 
 
@@ -658,55 +745,102 @@ def build(a, log=print, stop=lambda: False):
     out.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
 
-    def items():
-        n = 0
+    jobs = max(1, a.jobs)
+    index = getattr(a, 'index', None)
+    ready = getattr(a, 'ready', None)       # ready(a, b, stop): waits until bytes a..b of the dump are there (a download)
+
+    def tasks():
+        """The workers' shares in dump order."""
+        if index:                              # multistream: the workers unpack whole streams themselves
+            offs = stream_offsets(index)
+            size = getattr(a, 'size', 0) or os.path.getsize(a.dump)
+            global _MS
+            _MS = [0, size]
+            ends = offs[1:] + [size]
+            with open(a.dump, 'rb') as f:
+                i = 0
+                while i < len(offs):
+                    j = i + 1
+                    while j < len(offs) and ends[j - 1] - offs[i] < (1 << 20) and j - i < 16:
+                        j += 1
+                    lo, hi = offs[i], ends[j - 1]
+                    if ready:
+                        ready(lo, hi, stop)
+                    f.seek(lo)
+                    yield ('streams', f.read(hi - lo), a.intro), hi
+                    i = j
+            return
         ps = pages(a.dump)
         try:
-            for title, target, text in ps:
+            batch = []
+            for page in ps:
+                batch.append(page)
+                if len(batch) >= 64:
+                    yield ('pages', batch, a.intro), 0
+                    batch = []
+            if batch:
+                yield ('pages', batch, a.intro), 0
+        finally:
+            ps.close()      # closes the dump file (see pages())
+
+    redirects, titles, offsets = [], [], []
+    global _POOL, _MS
+    pool = _POOL = mp.Pool(jobs)
+    first = []
+    blocks = None
+    count = n = 0
+    inflight = collections.deque()
+    src = tasks()
+    done = False
+    try:
+        while not done:
+            while len(inflight) < jobs * 3:
                 if stop():
                     raise KeyboardInterrupt('cancelled')
+                t = next(src, None)
+                if t is None:
+                    break
+                inflight.append((pool.apply_async(task, (t[0],)), t[1]))
+            if not inflight:
+                break
+            r, upto = inflight.popleft()
+            for title, target, rec in r.get():
                 if target is not None:
                     redirects.append((title, target))
                     continue
                 n += 1
                 if a.limit and n > a.limit:
-                    return
-                yield title, text, a.intro
-        finally:
-            ps.close()      # closes the dump file (see pages())
-
-    redirects, titles, offsets = [], [], []
-    global _POOL
-    pool = _POOL = mp.Pool(a.jobs)
-    results = pool.imap(work, items(), chunksize=64)
-    first = []
-    blocks = None
-    count = 0
-    for title, rec in results:
-        if rec is None:
-            continue
-        if blocks is None:                               # the first 2000 records make the dictionary
-            first.append((title, rec))
-            if len(first) < 2000:
-                continue
-            blocks = Blocks(out, a.name, None if a.no_dict else make_dict([r for _, r in first]))
-            for t, r in first:
+                    done = True
+                    break
+                if rec is None:
+                    continue
+                if blocks is None:                               # the first 2000 records make the dictionary
+                    first.append((title, rec))
+                    if len(first) < 2000:
+                        continue
+                    blocks = Blocks(out, a.name, None if a.no_dict else make_dict([r for _, r in first]), pool, jobs * 2)
+                    for t, r_ in first:
+                        titles.append(t)
+                        offsets.append(blocks.write(r_))
+                    first = None
+                    continue
+                titles.append(title)
+                offsets.append(blocks.write(rec))
+                count += 1
+                if count % 20000 == 0:
+                    log(f'  {len(titles)} articles, {blocks.packed / 1e6:.0f} MB, {time.time() - t0:.0f} s')
+            if _MS and upto:
+                _MS[0] = upto
+        if blocks is None:
+            blocks = Blocks(out, a.name, None if a.no_dict else make_dict([r for _, r in first]), pool, jobs * 2)
+            for t, r_ in first:
                 titles.append(t)
-                offsets.append(blocks.write(r))
-            first = None
-            continue
-        titles.append(title)
-        offsets.append(blocks.write(rec))
-        count += 1
-        if count % 20000 == 0:
-            log(f'  {len(titles)} articles, {blocks.packed / 1e6:.0f} MB, {time.time() - t0:.0f} s')
-    if blocks is None:
-        blocks = Blocks(out, a.name, None if a.no_dict else make_dict([r for _, r in first]))
-        for t, r in first:
-            titles.append(t)
-            offsets.append(blocks.write(r))
-    pool.close()
-    blocks.close()
+                offsets.append(blocks.write(r_))
+        blocks.close()
+    finally:
+        src.close()
+        pool.terminate() if done or stop() else pool.close()
+        _MS = None
     zdict = blocks.zdict or b''
 
     ids = {t: i for i, t in enumerate(titles)}

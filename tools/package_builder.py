@@ -48,7 +48,8 @@ def main():
         ('Open gbawiki-builder.app (the first time: right-click it, Open, then Open again; macOS asks\n'
          'because the app is not from the App Store). ' if mac else f'Start {exe.name}. ') + 'Tick the Wikipedias you want, choose "Full articles" or "Summary and Facts only",\n'
         'choose where to save, and press Build. The builder downloads each Wikipedia from dumps.wikimedia.org\n'
-        'and makes its fact file. Copy the files it makes (NAME.inf, .idx, .art, .blk, NAME-000.dat ...)\n'
+        '(over two connections) and builds its fact file while it downloads; a stopped download goes on\n'
+        'where it stopped when you press Build again. Copy the files it makes (NAME.inf, .idx, .art, .blk, NAME-000.dat ...)\n'
         'into the folder /gbawiki on your SD card. gbawiki: START+B > Settings > Fact file chooses one.\n\n'
         'Simple English takes a few minutes; big Wikipedias (English, German ...) take hours and need\n'
         'free space for the download and the files.\n\n'
@@ -58,6 +59,7 @@ def main():
     rep = json.loads((qa / 'self-test.json').read_text())
     assert rep['packaged'] and rep['articles'] > 100 and rep['readable'] == rep['articles'] and rep['find_april'], rep
     assert rep['tls_certificates'] > 50, rep          # (HTTPS to dumps.wikimedia.org will be trusted)
+    assert rep['multistream_same'] and rep['piped_same'] and rep['download_same'] and rep['connections'] == 2, rep
     subprocess.run([str(exe), '--gui-smoke', str(qa)], check=True, timeout=120)
     smoke = json.loads((qa / 'gui-smoke.json').read_text())
     assert smoke['window_created'] and smoke['packaged'], smoke
