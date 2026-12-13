@@ -1,4 +1,4 @@
-# gbawiki 1.3
+# gbawiki 1.4
 
 ## Instruction manual
 
@@ -25,7 +25,8 @@ history. Nothing needs the internet once the fact file is on the card.
    then press A (or START alone for the one selected).
 6. **Read**: A opens a section; Up / Down scroll, R picks a link, A
    follows it, B goes back.
-7. **Settings**: START+B on the search. *Controls* there lists every key.
+7. **Settings**: START+B on the search, or SELECT in an article (B comes
+   back to where you were). *Controls* there lists every key.
 
 ```screens
 01-start The search at the start
@@ -127,6 +128,7 @@ External links are left out.
 | A | open it |
 | L | open the section you read last, at the same place |
 | START | bookmark the article |
+| SELECT | Settings (B there comes back to this list) |
 | B | back: to the article before a link, or to the search |
 
 ## Reading
@@ -138,8 +140,8 @@ External links are left out.
 | R | the first link on the screen, then the next |
 | L | the last link on the screen, then the one before |
 | A | follow the highlighted link |
-| SELECT | jump to the Summary |
 | START | bookmark the article |
+| SELECT | Settings (B there comes back to the same place) |
 | B | back to the sections |
 
 Links are blue and underlined. R and L only pick links that are on the
@@ -179,7 +181,8 @@ the top instead of being listed twice; with 100, the oldest goes.
 
 ## Settings
 
-START+B on the search opens Settings (only there):
+START+B on the search opens Settings, and so does SELECT in an article
+(on its sections or while reading):
 
 | Row | |
 |---|---|
@@ -190,7 +193,9 @@ START+B on the search opens Settings (only there):
 | Fact file | the one open; A chooses another one |
 | About | version, credits, halimj.itch.io |
 
-B goes back to the search.
+B goes back to where you were: the search, or the article at the same
+section and line. Random article, a bookmark or the history open that
+article instead; choosing another fact file goes to the search.
 
 ## What gbawiki saves
 
@@ -222,7 +227,7 @@ screen uses two pages, so it does not flicker while scrolling or typing.
 
 ## About / licence
 
-gbawiki 1.3 by halimj, halimj.itch.io. Article text: Wikipedia,
+gbawiki 1.4 by halimj, halimj.itch.io. Article text: Wikipedia,
 CC BY-SA 4.0; fact files you share fall under it too. Typing: gbawriter
 (GPL-3.0). SD card: gbaSD. Decompression: miniz (MIT). Font: SuperFW.
 gbawiki is free software under the GPL-3.0-or-later.

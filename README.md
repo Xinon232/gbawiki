@@ -26,8 +26,8 @@ changes it later.
 - **Search**: hold a D-pad direction (with L: the second set) and tap B / A
   / R for its letters; A alone: space, B alone: delete. START+Up / Down
   choose a result, START+L / R move a page, START+A (or START alone) opens
-  it. Accents, spaces and punctuation do not matter. START+B: Settings (only
-  here).
+  it. Accents, spaces and punctuation do not matter. START+B: Settings (also
+  SELECT in an article).
 - **An article**: A opens a section, L opens the one you read last, B goes
   back (to the previous article after a link, else to the search). START
   bookmarks it.
@@ -41,8 +41,10 @@ changes it later.
   `NAME.hst` (history).
 - **Reading**: Up / Down scroll, Left / Right a page. R picks the first
   link on the screen, then the next; L the last, then the one before; A
-  follows it. SELECT goes to the Summary. B closes the reader; L on the
-  sections opens it again at the same place.
+  follows it. B closes the reader; L on the sections opens it again at
+  the same place.
+- **SELECT** in an article (sections or reading) opens Settings; B there
+  comes back to the same place.
 
 ## Making an edition
 

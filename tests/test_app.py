@@ -153,12 +153,17 @@ def t_reader(c):
     d3 = c.run(keys(k, '+10:B', f'w{SCR["ARTICLE"]}:', '+20:A', f'w{SCR["READER"]}:', '+20:'))
     check('B goes to the sections; A on the same section keeps the place too',
           d3['screen'] == SCR['READER'] and d3['line_top'] == d1['line_top'], f"top {d3['line_top']}")
-    summ = next((i for i, s in enumerate(secs) if s[2] == 'Summary'), 0)
-    d4 = c.run(keys(k, '+10:SELECT', '+60:'))
-    check('SELECT while reading: the Summary, at its start', d4['screen'] == SCR['READER'] and d4['section'] == summ and d4['line_top'] == 0
-          and d4['to_summary'] == 1, f"section {d4['section']}/{summ} top {d4['line_top']} screen {d4['screen']}")
-    d5 = c.run(keys(k, '+10:SELECT', '+60:B', f'w{SCR["ARTICLE"]}:', '+20:SELECT', '+40:'))
-    check('SELECT on the sections does nothing (no Settings)', d5['screen'] == SCR['ARTICLE'], f"screen {d5['screen']}")
+    d4 = c.run(keys(k, '+10:SELECT', f'w{SCR["MENU"]}:', '+30:'))
+    check('SELECT while reading: Settings', d4['screen'] == SCR['MENU'] and d4['settings_from_article'] == 1, f"screen {d4['screen']}")
+    d4 = c.run(keys(k, '+10:SELECT', f'w{SCR["MENU"]}:', '+20:DOWN', '+20:B', f'w{SCR["READER"]}:', '+30:'))
+    check('... B there: back in the reader, same section, same line', d4['screen'] == SCR['READER'] and d4['section'] == big
+          and d4['line_top'] == d1['line_top'], f"screen {d4['screen']} section {d4['section']} top {d4['line_top']}/{d1['line_top']}")
+    d5 = c.run(keys(k, '+10:B', f'w{SCR["ARTICLE"]}:', '+20:UP', '+10:SELECT', f'w{SCR["MENU"]}:', '+20:B', f'w{SCR["ARTICLE"]}:', '+30:'))
+    check('SELECT on the sections: Settings; B there: back on the sections, same row', d5['screen'] == SCR['ARTICLE']
+          and d5['settings_from_article'] == 1 and d5['sel'] == big - 1, f"screen {d5['screen']} sel {d5['sel']}/{big - 1}")
+    d6 = c.run(keys(k, '+10:SELECT', f'w{SCR["MENU"]}:', '+20:DOWN', '+8:DOWN', '+10:A', '+80:'))
+    check('SELECT while reading, Random article: opens another article', d6['randoms'] == 1
+          and d6['screen'] in (SCR['ARTICLE'], SCR['READER']) and d6['article'] != c.aid('ABBA'), f"article {d6['article']} screen {d6['screen']}")
 
 
 def t_links(c):

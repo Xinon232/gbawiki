@@ -18,7 +18,7 @@
 #include "wiki.h"
 #include "writer_glue.h"
 
-#define VERSION "1.3"
+#define VERSION "1.4"
 #define C_LINK RGB15(0, 6, 20)        /* link text */
 #define C_ULINE RGB15(16, 22, 31)     /* its underline */
 #define C_LABEL RGB15(12, 12, 12)     /* Facts labels */
@@ -585,13 +585,28 @@ static void sec_row(const struct list *l, unsigned i, struct row *o) {
   if ((int)i == last_sec) fmt_s(o->right, "L");
 }
 
+/* Settings from an article (SELECT): GO_NEWART (Settings opened another article), GO_NEWED (another
+   fact file), or -1: B, back where SELECT was pressed. */
+static int settings_from_article(void) {
+  STATS->settings_from_article++;
+  int r = settings();
+  input_reset();
+  return r == SET_ARTICLE ? GO_NEWART : r == SET_EDITION ? GO_NEWED : -1;
+}
+
 /* The article's sections; returns GO_SEARCH or GO_READER (a section open). */
 static int article(int sel) {
   struct list l = {.title = art_title, .count = nsecs, .sel = sel < 0 ? 0 : (unsigned)sel,
-                   .exits = KEY_A | KEY_B | KEY_L | KEY_START, .screen = SCR_ARTICLE, .row = sec_row,
+                   .exits = KEY_A | KEY_B | KEY_L | KEY_START | KEY_SELECT, .screen = SCR_ARTICLE, .row = sec_row,
                    .empty = "This article has no text."};
   STATS->article = cur_art;
-  unsigned k = list_run(&l);
+  unsigned k;
+  for (;;) {                                       /* SELECT: Settings; B there comes back to this list */
+    k = list_run(&l);
+    if (k != KEY_SELECT) break;
+    int g = settings_from_article();
+    if (g >= 0) return g;
+  }
   if (k == KEY_START) { bookmark_current(); return GO_ARTICLE; }
   if (k == KEY_L) {
     if (last_sec < 0) return GO_ARTICLE;
@@ -677,19 +692,10 @@ static int reader(void) {
       return GO_ARTICLE;
     }
     if (p & KEY_START) { bookmark_current(); input_reset(); draw_reader(); }
-    if (p & KEY_SELECT) {                    /* SELECT: back to the Summary, at its start */
-      int s = -1;
-      for (unsigned i = 0; i < nsecs && s < 0; i++) if (secs[i].kind == K_SUMMARY && secs[i].len) s = (int)i;
-      if (s < 0) for (unsigned i = 0; i < nsecs && s < 0; i++) if (secs[i].len) s = (int)i;
+    if (p & KEY_SELECT) {                    /* SELECT: Settings; B there comes back to this place */
       sec_top[cur_sec] = (uint16_t)top;
-      if (s >= 0 && s != cur_sec) {
-        busy("Opening...");
-        if (!open_section(s)) message("gbawiki", "The section could not be read.\n\nA: OK");
-      }
-      top = 0;
-      link_sel = -1;
-      STATS->to_summary++;
-      input_reset();
+      int g = settings_from_article();
+      if (g >= 0) return g;
       draw_reader();
     }
   }
@@ -842,7 +848,7 @@ static int search(void) {
   }
 }
 
-/* ---- settings (START+B on the search) ---- */
+/* ---- settings (START+B on the search, SELECT in an article) ---- */
 static const char *const about_titles[] = {"About gbawiki"};
 static const char *const about_lines[][9] = {
   {"gbawiki " VERSION " by halimj", "Wikipedia from the SD card.", "halimj.itch.io", "Text: Wikipedia (CC BY-SA 4.0).",
@@ -866,9 +872,9 @@ static const char *const ctl_lines[][9] = {
   {"#Two ways", "Hold Select, then type a letter:", "it gets its first accent.", "Or type a letter, keep its keys",
    "held and press Select.", "#More accents", "Keep Select held and press", "B / A / R again.", "(The search ignores accents.)"},
   {"#The sections", "A: open a section.", "L: the section read last,", "at the same place.", "B: back (to the article",
-   "before a link, or the search).", "START: bookmark the article.", "", ""},
+   "before a link, or the search).", "START: bookmark the article.", "SELECT: Settings (B there:", "back here)."},
   {"Up/Down: scroll.", "Left/Right: a page.", "R: the first link, then next.", "L: the last link, then before.",
-   "A: follow the link.", "SELECT: the Summary.", "B: the sections.", "START: bookmark the article.", ""},
+   "A: follow the link.", "B: the sections.", "START: bookmark the article.", "SELECT: Settings (B there:", "back here)."},
   {"#Settings > Bookmarks", "A: open the article.", "Hold A + Up/Down: move it.", "START: delete it (asks first).",
    "B: back.", "#Settings > History", "The last 100 articles,", "newest on top. A: open one."},
 };
