@@ -42,6 +42,11 @@ WIKIS = [
     ('el', 'Greek'), ('ru', 'Russian'), ('uk', 'Ukrainian'), ('bg', 'Bulgarian'), ('sr', 'Serbian'),
 ]
 CARD = 0.47      # card size / dump size (Simple English: 392 MB multistream dump -> 184 MB)
+CARD_BY = {'en': 0.44}   # measured: English 27.1 GB dump -> 11.85 GB (more markup in the dump)
+
+
+def card_ratio(code):
+    return CARD_BY.get(code, CARD)
 CARD_INTRO = 0.11
 
 
@@ -356,7 +361,7 @@ def app(smoke=None):
             elif kind == 'size':
                 code, n, when = v
                 info[code] = (n, when)
-                sizes[code]['text'] = (f'download {gb(n)}, about {gb(n * CARD)} on the SD card ({gb(n * CARD_INTRO)} summaries only)'
+                sizes[code]['text'] = (f'download {gb(n)}, about {gb(n * card_ratio(code))} on the SD card ({gb(n * CARD_INTRO)} summaries only)'
                                        if n else 'size unknown (no connection?)')
                 update()
             elif kind == 'done':
@@ -370,7 +375,7 @@ def app(smoke=None):
     def update():
         chosen = [c for c in picks if picks[c].get()]
         n = sum(info.get(c, (0,))[0] for c in chosen)
-        card = n * (CARD_INTRO if intro.get() else CARD)
+        card = sum(info.get(c, (0,))[0] * (CARD_INTRO if intro.get() else card_ratio(c)) for c in chosen)
         total['text'] = (f'{len(chosen)} chosen: download {gb(n)}, about {gb(card)} on the SD card' if chosen else 'Nothing chosen.')
 
     def sizes_thread():
@@ -401,7 +406,7 @@ def app(smoke=None):
                         say(f'Downloading the index of {name} Wikipedia...')
                         download(INDEX.format(c=code), index, lambda d, t: None, lambda: state['stop'])
                     if not dump.exists():
-                        need = info.get(code, (0,))[0] * (1 + CARD)
+                        need = info.get(code, (0,))[0] * (1 + card_ratio(code))
                         free = shutil.disk_usage(out).free
                         if need and free < need:
                             raise RuntimeError(f'Not enough space for {name}: it needs about {gb(need)}, {gb(free)} are free in {out}.')
