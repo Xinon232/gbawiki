@@ -41,7 +41,8 @@ changes it later.
   chose and the reading mode), and per fact file `NAME.bmk` (bookmarks, plain text) and
   `NAME.hst` (history).
 - **Reading**: Up / Down scroll, Left / Right a screen. With *Settings >
-  Reading: Pages* only Left / Right turn the pages (Up / Down do nothing).
+  Reading: Pages* only Left / Right turn the pages, one per press (Up /
+  Down do nothing); pages never overlap.
   In both modes R picks the first
   link on the screen, then the next; L the last, then the one before; A
   follows it. B closes the reader; L on the sections opens it again at

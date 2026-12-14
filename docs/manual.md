@@ -1,4 +1,4 @@
-# gbawiki 2.1
+# gbawiki 2.2
 
 ## Instruction manual
 
@@ -153,10 +153,11 @@ External links are left out.
 
 **Scrolling or pages.** *Settings > Reading* switches between Scrolling (the
 default) and Pages. With Pages, only Left and Right move: one full page
-back or on per press, from where you are; holding the key does not turn
-more pages. You can switch in the middle of a section:
-Settings opens with SELECT, and B brings you back to the same place in the
-new mode. The choice is kept on the card.
+back or on per press; holding the key does not turn more pages. A section's
+pages are always the same (lines 1-9, 10-18, ...), so no line shows on two
+pages. You can switch in the middle of a section: Settings opens with
+SELECT, and B brings you back in the new mode; switching to Pages opens
+the page that holds the line you were at. The choice is kept on the card.
 
 ```screens
 15-reading Settings > Reading: A switches to Pages
@@ -254,7 +255,7 @@ screen uses two pages, so it does not flicker while scrolling or typing.
 
 ## About / licence
 
-gbawiki 2.1 by halimj, halimj.itch.io. Article text: Wikipedia,
+gbawiki 2.2 by halimj, halimj.itch.io. Article text: Wikipedia,
 CC BY-SA 4.0; fact files you share fall under it too. Typing: gbawriter
 (GPL-3.0). SD card: gbaSD. Decompression: miniz (MIT). Font: SuperFW;
 Arabic: Ghoulam by Imad AlFil (CC BY 4.0).

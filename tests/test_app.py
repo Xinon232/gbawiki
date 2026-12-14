@@ -333,12 +333,18 @@ def t_pages(c):
           f"mode {d['page_mode']} top {d['line_top']} lines {lines}")
     # scrolling -> pages while reading: the same place, then pages from there
     d = c.run(keys(sec, *(['+10:DOWN'] * 5), *TOGGLE), img=img)
-    check('scrolling at line 5, SELECT > Reading: Pages, B: back at line 5 in page mode',
-          d['screen'] == SCR['READER'] and d['page_mode'] == 1 and d['line_top'] == 5 and d['mode_switches'] == 1,
+    check('scrolling at line 5, SELECT > Reading: Pages, B: the page that holds line 5 (lines 0-8)',
+          d['screen'] == SCR['READER'] and d['page_mode'] == 1 and d['line_top'] == 0 and d['mode_switches'] == 1,
           f"screen {d['screen']} mode {d['page_mode']} top {d['line_top']} switches {d['mode_switches']}")
     sys = common.card_read(img, '/gbawiki/GBAWIKI.SYS', c.work)
     check('the mode is saved in GBAWIKI.SYS (name, 0, 1)', sys == c.name.encode() + b'\0\1', repr(sys))
     # (the card now starts in page mode)
+    d = c.run(keys(sec, *TOGGLE, *(['+10:DOWN'] * 12), *TOGGLE, '+20:'), img=img)
+    d2 = c.run(keys(sec, *TOGGLE, *(['+10:DOWN'] * 12), *TOGGLE, '+10:LEFT', '+20:'), img=img)
+    d3 = c.run(keys(sec, *TOGGLE, *(['+10:DOWN'] * 12), *TOGGLE, '+10:RIGHT', '+20:'), img=img)
+    check('scrolling at line 12 -> Pages: page 9-17; Left: 0-8, Right: 18-26 (no line twice)',
+          d['line_top'] == ROWS and d2['line_top'] == 0 and d3['line_top'] == 2 * ROWS and d3['page_mode'] == 1,
+          f"switch {d['line_top']} left {d2['line_top']} right {d3['line_top']}")
     d = c.run(keys(sec, '+10:RIGHT', '+10:RIGHT', '+10:LEFT', '+20:'), img=img)
     check('next start: page mode kept; Right, Right, Left: page 2 (line 9)',
           d['page_mode'] == 1 and d['line_top'] == ROWS and d['page_turns'] == 3, f"mode {d['page_mode']} top {d['line_top']} turns {d['page_turns']}")

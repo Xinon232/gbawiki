@@ -19,7 +19,7 @@
 #include "wiki.h"
 #include "writer_glue.h"
 
-#define VERSION "2.1"
+#define VERSION "2.2"
 #define C_LINK RGB15(0, 6, 20)        /* link text */
 #define C_ULINE RGB15(16, 22, 31)     /* its underline */
 #define C_LABEL RGB15(12, 12, 12)     /* Facts labels */
@@ -658,9 +658,15 @@ static int follow_link(void) {
 }
 
 /* The reader; returns GO_ARTICLE (its sections) or after a link GO_ARTICLE of the new article. */
+/* Page mode: the page (lines 0-8, 9-17, ...) that holds the line at the top, so pages never overlap. */
+static void snap_page(void) {
+  if (page_mode) top -= top % READ_ROWS;
+}
+
 static int reader(void) {
   input_reset();
   STATS->page_mode = (uint32_t)page_mode;
+  snap_page();
   int lr_sel = link_sel;
   draw_reader();
   uint32_t rep[4] = {0};
@@ -686,8 +692,8 @@ static int reader(void) {
       if (!step) continue;
       unsigned maxtop = nlines > READ_ROWS ? nlines - READ_ROWS : 0;
       unsigned old = top;
-      if (page_mode) {                       /* a page: READ_ROWS lines, from where the reader is */
-        if (j == 2) top = top > READ_ROWS ? top - READ_ROWS : 0;
+      if (page_mode) {                       /* a page: READ_ROWS lines (top is a multiple of READ_ROWS) */
+        if (j == 2) top = top >= READ_ROWS ? top - READ_ROWS : 0;
         if (j == 3 && top + READ_ROWS < nlines) top += READ_ROWS;
         if (top != old) { moved = 1; STATS->page_turns++; }
         continue;
@@ -729,6 +735,7 @@ static int reader(void) {
       int g = settings_from_article();
       if (g >= 0) return g;
       STATS->page_mode = (uint32_t)page_mode;
+      snap_page();
       lr_sel = link_sel;
       draw_reader();
     }
