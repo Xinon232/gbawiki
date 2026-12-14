@@ -1,4 +1,4 @@
-# gbawiki 2.2
+# gbawiki 2.3
 
 ## Instruction manual
 
@@ -131,7 +131,7 @@ External links are left out.
 
 | Keys | |
 |---|---|
-| Up / Down | choose a section |
+| Up / Down | choose a section (past the last, back to the first) |
 | A | open it |
 | L | open the section you read last, at the same place |
 | START | bookmark the article |
@@ -255,7 +255,7 @@ screen uses two pages, so it does not flicker while scrolling or typing.
 
 ## About / licence
 
-gbawiki 2.2 by halimj, halimj.itch.io. Article text: Wikipedia,
+gbawiki 2.3 by halimj, halimj.itch.io. Article text: Wikipedia,
 CC BY-SA 4.0; fact files you share fall under it too. Typing: gbawriter
 (GPL-3.0). SD card: gbaSD. Decompression: miniz (MIT). Font: SuperFW;
 Arabic: Ghoulam by Imad AlFil (CC BY 4.0).

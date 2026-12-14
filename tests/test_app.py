@@ -294,6 +294,23 @@ def t_settings(c):
     check('one fact file: Fact file says so', d['screen'] == SCR['MESSAGE'] and d['editions_switched'] == 0, f"screen {d['screen']}")
 
 
+def t_listnav(c):
+    """gbavocab-style lists: a fresh press past either end wraps, holding stops there."""
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:UP', '+20:'))
+    n = d['count']
+    check('Settings: Up on the first row wraps to the last', d['sel'] == n - 1, f"sel {d['sel']} count {n}")
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:UP', '+20:DOWN', '+20:'))
+    check('Settings: Down on the last row wraps to the first', d['sel'] == 0, f"sel {d['sel']}")
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN:240', '+20:'))
+    check('Settings: holding Down stops on the last row (no wrap)', d['sel'] == n - 1, f"sel {d['sel']}")
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN:40', '+2:'))
+    check('Settings: held Down repeats every 8 frames after 24 (40 frames = 3 rows)', d['sel'] == 3, f"sel {d['sel']}")
+    d = c.run(keys('+60:', open_article('abba'), '+20:UP', '+20:'))
+    check('Section list: Up on Summary wraps to the last section', d['sel'] == d['count'] - 1 and d['count'] > 2, f"sel {d['sel']} count {d['count']}")
+    d = c.run(keys('+60:', open_article('abba'), '+20:UP', '+20:DOWN', '+20:'))
+    check('Section list: Down on the last section wraps to Summary', d['sel'] == 0, f"sel {d['sel']}")
+
+
 def t_editions(c, second):
     sw = read_wiki.Wiki(*second)
     img = c.card(second=second)
@@ -537,7 +554,7 @@ def t_fold(c):
 
 
 TESTS = dict(boot=lambda c: boot(c), pages=t_pages, sleep=t_sleep, search=t_search, cursor=t_results_cursor, fold=t_fold, reader=t_reader, glyphs=t_glyphs, arabic=t_arabic, links=t_links, display=t_display,
-             settings=t_settings, bookmarks=t_bookmarks, history=t_history, models=t_models)
+             settings=t_settings, listnav=t_listnav, bookmarks=t_bookmarks, history=t_history, models=t_models)
 
 
 def main():
