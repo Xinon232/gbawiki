@@ -157,6 +157,10 @@ back or on, from where you are. You can switch in the middle of a section:
 Settings opens with SELECT, and B brings you back to the same place in the
 new mode. The choice is kept on the card.
 
+```screens
+15-reading Settings > Reading: A switches to Pages
+```
+
 Links are blue and underlined. R and L only pick links that are on the
 screen. Following a link opens that article; B on its sections comes back
 to the article you came from, at the place you left. A link to an article
