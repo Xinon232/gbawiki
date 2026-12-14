@@ -19,7 +19,7 @@
 #include "wiki.h"
 #include "writer_glue.h"
 
-#define VERSION "2.3"
+#define VERSION "2.4"
 #define C_LINK RGB15(0, 6, 20)        /* link text */
 #define C_ULINE RGB15(16, 22, 31)     /* its underline */
 #define C_LABEL RGB15(12, 12, 12)     /* Facts labels */
@@ -41,6 +41,7 @@ static unsigned nlinks;
 static char art_title[256];
 static int last_sec = -1;                /* the section L opens again */
 static int page_mode;                     /* Settings, Reading: 1 pages (Left / Right), 0 scrolling */
+static int resume_on = 1;                 /* Settings, Resume last article: start in the article left off */
 
 static int rd(uint64_t *p, void *d, uint32_t n) {
   if (wiki_read(*p, d, n) != WE_OK) return 0;
@@ -505,8 +506,59 @@ static void hist_load(void) {
   STATS->history_count = nhist_ids;
 }
 
+/* ---- where the reader left off: /gbawiki/NAME.res, one 512-byte block ("GWR1", the section opened
+ * last as a u16 (0xFFFF: none yet), its title from byte 8). Written when an article or a section is
+ * opened (only when it changed); the start opens that article's section list on that section.
+ * The title (not the article number) finds it again in a newer build of the fact file. ---- */
+#define RES_LEN 512
+static char res_title[256];
+static int res_sec = -2;                      /* (what the file holds; -2 unknown) */
+
+static void resume_save(int sec) {
+  if (sec < 0) sec = -1;
+  if (sec == res_sec && !strcmp(res_title, art_title)) return;
+  static uint8_t b[RES_LEN];
+  memset(b, 0, sizeof b);
+  memcpy(b, "GWR1", 4);
+  uint16_t s = sec < 0 ? 0xFFFF : (uint16_t)sec;
+  b[4] = (uint8_t)s; b[5] = (uint8_t)(s >> 8);
+  unsigned n = 0;
+  while (art_title[n] && n < 255) n++;
+  memcpy(b + 8, art_title, n);
+  char path[48];
+  fmt_s(fmt_s(fmt_s(path, "/gbawiki/"), wiki.name), ".res");
+  FIL f;
+  UINT w = 0;
+  if (f_open(&f, path, FA_READ | FA_WRITE | FA_OPEN_ALWAYS) != FR_OK) return;
+  int ok = f_write(&f, b, RES_LEN, &w) == FR_OK && w == RES_LEN;
+  ok = f_close(&f) == FR_OK && ok;
+  if (!ok) { res_sec = -2; return; }
+  res_sec = sec;
+  memcpy(res_title, art_title, n);
+  res_title[n] = 0;
+  STATS->resume_saves++;
+  STATS->resume_sec = s;
+}
+
+/* at the start: the article and section saved last (0 when there is none or it is gone) */
+static int resume_load(uint32_t *a, int *sec) {
+  char path[48];
+  fmt_s(fmt_s(fmt_s(path, "/gbawiki/"), wiki.name), ".res");
+  static uint8_t b[RES_LEN];
+  FIL f;
+  UINT got = 0;
+  if (f_open(&f, path, FA_READ) != FR_OK) return 0;
+  if (f_read(&f, b, RES_LEN, &got) != FR_OK) got = 0;
+  f_close(&f);
+  if (got < RES_LEN || memcmp(b, "GWR1", 4) || !b[8] || b[8 + 255]) return 0;
+  unsigned s = b[4] | b[5] << 8;
+  *sec = s == 0xFFFF ? -1 : (int)s;
+  return wiki_find((const char *)b + 8, a);
+}
+
 /* the article just opened (art_title is its title) goes on top */
 static void hist_add(uint32_t a) {
+  resume_save(-1);
   if (nhist_ids && hist_ids[0] == a) return;     /* (already the newest: nothing to write) */
   uint32_t t0 = cycles();
   unsigned k = 0;
@@ -629,6 +681,7 @@ static int article(int sel) {
   if (!nsecs || !secs[l.sel].len) return GO_ARTICLE;
   busy("Opening...");
   if (!open_section((int)l.sel)) { message("gbawiki", "The section could not be read.\n\nA: OK"); return GO_ARTICLE; }
+  resume_save((int)l.sel);
   top = sec_top[l.sel];
   if (top >= nlines) top = 0;
   link_sel = -1;
@@ -900,7 +953,7 @@ static const char *const about_lines[][9] = {
 
 /* Controls: the search's keys first, then gbawriter's typing (its own help, gbawriter's writer_help.cpp), then reading. */
 static const char *const ctl_titles[] = {"Search results", "Letters", "L layer", "Spaces and case", "Symbols", "Accents",
-                                         "An article", "Reading", "Bookmarks", "Sleep"};
+                                         "An article", "Resume", "Reading", "Bookmarks", "Sleep"};
 static const char *const ctl_lines[][9] = {
   {"#Hold START and press", "Up/Down: choose a result.", "L/R: a page of results.", "A: open it (or START alone).",
    "B: Settings.", "#Typing", "With gbawriter's keys (next", "pages). Accents, spaces and", "punctuation don't matter."},
@@ -916,6 +969,8 @@ static const char *const ctl_lines[][9] = {
    "held and press Select.", "#More accents", "Keep Select held and press", "B / A / R again.", "(The search ignores accents.)"},
   {"#The sections", "A: open a section.", "L: the section read last,", "at the same place.", "B: back (to the article",
    "before a link, or the search).", "START: bookmark the article.", "SELECT: Settings (B there:", "back here)."},
+  {"#Resume last article", "(Settings, On at first)", "The next start opens the", "article read last, its", "sections with the cursor on",
+   "the one opened last.", "Off: the start opens the", "search.", ""},
   {"#Scrolling", "Up/Down: scroll.", "Left/Right: a screen.", "#Pages (Settings > Reading)", "Left/Right: page before / next.",
    "Up/Down: nothing.", "#Both", "R/L: pick a link. A: follow it.", "B: sections. SELECT: Settings."},
   {"#Settings > Bookmarks", "A: open the article.", "Hold A + Up/Down: move it.", "START: delete it (asks first).",
@@ -928,7 +983,8 @@ static char ed_names[WIKI_MAX_EDITIONS][20];
 static char ed_labels[WIKI_MAX_EDITIONS][48];
 static int n_eds;
 
-/* GBAWIKI.SYS: the edition's name, a 0 byte, then the reading mode (1: pages; missing: scrolling) */
+/* GBAWIKI.SYS: the edition's name, a 0 byte, the reading mode (1: pages; missing: scrolling), then
+   Resume last article (1: off; missing: on) */
 #define SYS_PATH "/gbawiki/GBAWIKI.SYS"
 static void save_edition(const char *name) {
   FIL f;
@@ -937,6 +993,8 @@ static void save_edition(const char *name) {
   f_write(&f, name, (UINT)strlen(name) + 1, &w);
   uint8_t pm = (uint8_t)page_mode;
   f_write(&f, &pm, 1, &w);
+  uint8_t ro = (uint8_t)!resume_on;
+  f_write(&f, &ro, 1, &w);
   f_close(&f);
 }
 
@@ -953,6 +1011,7 @@ static int saved_edition(char *out) {     /* the edition chosen last (GBAWIKI.SY
   memcpy(out, b, n);
   out[n] = 0;
   page_mode = n + 1 < got && b[n + 1] == 1;
+  resume_on = !(n + 2 < got && b[n + 2] == 1);
   return ok && out[0];
 }
 
@@ -992,7 +1051,7 @@ static int choose_fact_file(void) {
 }
 
 /* Settings rows, top to bottom */
-enum { ROW_BOOKMARKS, ROW_HISTORY, ROW_RANDOM, ROW_READING, ROW_CONTROLS, ROW_FACT_FILE, ROW_ABOUT, N_ROWS };
+enum { ROW_BOOKMARKS, ROW_HISTORY, ROW_RANDOM, ROW_READING, ROW_CONTROLS, ROW_FACT_FILE, ROW_RESUME, ROW_ABOUT, N_ROWS };
 
 static void settings_row(const struct list *l, unsigned i, struct row *o) {
   (void)l;
@@ -1014,6 +1073,9 @@ static void settings_row(const struct list *l, unsigned i, struct row *o) {
   } else if (i == ROW_READING) {
     fmt_s(o->text, "Reading");
     fmt_s(o->right, page_mode ? "Pages" : "Scrolling");
+  } else if (i == ROW_RESUME) {
+    fmt_s(o->text, "Resume last article");
+    fmt_s(o->right, resume_on ? "On" : "Off");
   } else fmt_s(o->text, i == ROW_RANDOM ? "Random article" : i == ROW_CONTROLS ? "Controls" : "About");
 }
 
@@ -1140,6 +1202,9 @@ static int settings(void) {
       STATS->page_mode = (uint32_t)page_mode;
       STATS->mode_switches++;
       save_edition(wiki.name);
+    } else if (l.sel == ROW_RESUME) {      /* A: On <-> Off, saved at once */
+      resume_on = !resume_on;
+      save_edition(wiki.name);
     } else if (l.sel == ROW_CONTROLS) {
       ui_pages(ctl_titles, ctl_lines, sizeof ctl_titles / sizeof ctl_titles[0], SCR_GW_CONTROLS);
     } else {
@@ -1221,6 +1286,22 @@ int main(void) {
   writer_begin("");
   s->state = ST_PICKER;
   int go = GO_SEARCH, sel = 0;
+  {                                                /* back where the reader left off: that article's sections */
+    uint32_t a;
+    int sec;
+    if (resume_on && resume_load(&a, &sec)) {
+      busy("Opening...");
+      if (open_article(a)) {
+        go = GO_ARTICLE;
+        if (sec >= (int)nsecs) sec = -1;
+        sel = sec < 0 ? 0 : sec;
+        last_sec = sec;
+        res_sec = sec;
+        strcpy(res_title, art_title);
+        s->resumed = 1;
+      }
+    }
+  }
   for (;;) {
     if (go == GO_NEWART) { go = GO_ARTICLE; sel = 0; continue; }
     if (go == GO_NEWED) { new_edition(); go = GO_SEARCH; continue; }
@@ -1235,12 +1316,14 @@ int main(void) {
           STATS->history = nhist;
           busy("Opening...");
           if (open_article(pl.art) && pl.sec >= 0 && pl.sec < (int)nsecs && open_section(pl.sec)) {
+            resume_save(pl.sec);
             top = pl.top < nlines ? pl.top : 0;
             last_sec = pl.sec;
             link_sel = -1;
             go = GO_READER;
             continue;
           }
+          if (cur_art == pl.art) resume_save(-1);
           go = GO_ARTICLE;
           sel = 0;
           continue;

@@ -36,10 +36,12 @@ changes it later.
   newest on top; A opens one), Random article, Reading (Scrolling or
   Pages), Controls (every key, the
   search results first, then gbawriter's typing), Fact file (choose another
-  one, for example another language's Wikipedia), About.
+  one, for example another language's Wikipedia), Resume last article
+  (On at first: the next start opens the article read last, its sections
+  with the cursor on the section opened last), About.
 - **Saved on the card** (in `/gbawiki`): `GBAWIKI.SYS` (the fact file you
-  chose and the reading mode), and per fact file `NAME.bmk` (bookmarks, plain text) and
-  `NAME.hst` (history).
+  chose, the reading mode and Resume last article), and per fact file `NAME.bmk` (bookmarks, plain text),
+  `NAME.hst` (history) and `NAME.res` (the article and section read last).
 - **Reading**: Up / Down scroll, Left / Right a screen. With *Settings >
   Reading: Pages* only Left / Right turn the pages, one per press (Up /
   Down do nothing); pages never overlap.

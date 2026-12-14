@@ -288,7 +288,7 @@ def t_settings(c):
     check('START+SELECT on the search: no Settings (only START+B)', d['screen'] == SCR['SEARCH'], f"screen {d['screen']}")
     d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+10:A', f'w{SCR["CONTROLS"]}:', '+20:RIGHT', '+20:'))
     check('Settings > Controls (the search results first, then gbawriter\'s typing)', d['screen'] == SCR['CONTROLS'], f"screen {d['screen']}")
-    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+10:A', f'w{SCR["ABOUT"]}:', '+20:'))
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:UP', '+10:A', f'w{SCR["ABOUT"]}:', '+20:'))
     check('Settings > About', d['screen'] == SCR['ABOUT'], f"screen {d['screen']}")
     d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+10:A', '+30:'))
     check('one fact file: Fact file says so', d['screen'] == SCR['MESSAGE'] and d['editions_switched'] == 0, f"screen {d['screen']}")
@@ -309,6 +309,56 @@ def t_listnav(c):
     check('Section list: Up on Summary wraps to the last section', d['sel'] == d['count'] - 1 and d['count'] > 2, f"sel {d['sel']} count {d['count']}")
     d = c.run(keys('+60:', open_article('abba'), '+20:UP', '+20:DOWN', '+20:'))
     check('Section list: Down on the last section wraps to Summary', d['sel'] == 0, f"sel {d['sel']}")
+
+
+def t_resume(c):
+    """2.4: the start opens the article read last, its sections with the cursor on the one opened last
+    (/gbawiki/NAME.res); Settings > Resume last article (above About, On at first) Off: the search."""
+    img = common.make_card(c.work / 'card-resume.img', c.work, editions=[(c.edition, c.name)], resume=True)
+    ab = c.aid('ABBA')
+    t, links, secs = c.wiki.record(ab)
+    big = max(range(1, len(secs)), key=lambda i: secs[i][4])
+    d = c.run('+90:', img=img)
+    check('resume: a new card starts on the search', d['screen'] == SCR['SEARCH'] and d['resumed'] == 0, f"screen {d['screen']}")
+    d = c.run(keys('+60:', open_article('abba'), *downs(secs, big), '+10:A', f'w{SCR["READER"]}:', '+20:DOWN', '+10:B',
+                   f'w{SCR["ARTICLE"]}:', '+20:B', f'w{SCR["SEARCH"]}:', '+30:'), img=img)
+    r = common.card_read(img, f'/gbawiki/{c.name}.res', c.work)
+    check('opening the article and a section saves the place (one 512-byte block)',
+          d['resume_saves'] == 2 and d['resume_sec'] == big and r is not None and len(r) == 512 and r[:4] == b'GWR1'
+          and r[8:8 + len(b'ABBA') + 1] == b'ABBA\0', f"saves {d['resume_saves']} sec {d['resume_sec']} file {r[:16] if r else None}")
+    d = c.run('+90:', img=img)
+    check('the next start: ABBA\'s sections, the cursor on the section opened last',
+          d['resumed'] == 1 and d['screen'] == SCR['ARTICLE'] and d['article'] == ab and d['sel'] == big,
+          f"resumed {d['resumed']} screen {d['screen']} article {d['article']} sel {d['sel']} (want {big})")
+    check('... and nothing is written for it', d['resume_saves'] == 0, f"saves {d['resume_saves']}")
+    d = c.run(keys('+60:', f'w{SCR["ARTICLE"]}:', '+20:L', f'w{SCR["READER"]}:', '+20:'), img=img)
+    check('L there opens that section', d['screen'] == SCR['READER'] and d['section'] == big, f"screen {d['screen']} section {d['section']}")
+    d = c.run(keys('+60:', f'w{SCR["ARTICLE"]}:', '+20:B', f'w{SCR["SEARCH"]}:', '+20:'), img=img)
+    check('B there goes to the search', d['screen'] == SCR['SEARCH'], f"screen {d['screen']}")
+    other = pick_article(c)[0]
+    d = c.run(keys('+60:', f'w{SCR["ARTICLE"]}:', '+20:B', f'w{SCR["SEARCH"]}:', '+20:', open_article(other), '+30:'), img=img)
+    d = c.run('+90:', img=img)
+    check('an article opened without a section: the start opens it on its first row',
+          d['resumed'] == 1 and d['article'] == c.aid(other) and d['sel'] == 0, f"article {d['article']} sel {d['sel']}")
+    d = c.run(keys('+60:', f'w{SCR["ARTICLE"]}:', '+20:SELECT', f'w{SETTINGS}:', '+20:UP', '+10:UP', '+20:'), img=img)
+    check('Settings: Resume last article is the row above About, On', d['sel'] == d['count'] - 2, f"sel {d['sel']} count {d['count']}")
+    d = c.run(keys('+60:', f'w{SCR["ARTICLE"]}:', '+20:SELECT', f'w{SETTINGS}:', '+20:UP', '+10:UP', '+10:A', '+30:'), img=img)
+    sysf = common.card_read(img, '/gbawiki/GBAWIKI.SYS', c.work)
+    check('A switches it Off (saved in GBAWIKI.SYS)', sysf is not None and sysf.endswith(b'\0\0\1'), repr(sysf))
+    d = c.run('+90:', img=img)
+    check('Off: the start opens the search', d['screen'] == SCR['SEARCH'] and d['resumed'] == 0, f"screen {d['screen']}")
+    d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:UP', '+10:UP', '+10:A', '+30:'), img=img)
+    d = c.run('+90:', img=img)
+    check('On again: the start opens the article again', d['resumed'] == 1 and d['article'] == c.aid(other), f"resumed {d['resumed']}")
+    gone = b'GWR1\0\0\0\0' + b'No such article here'
+    img2 = common.make_card(c.work / 'card-resume2.img', c.work, editions=[(c.edition, c.name)], resume=True,
+                            extra={f'/gbawiki/{c.name}.res': gone + bytes(512 - len(gone))})
+    d = c.run('+90:', img=img2)
+    check('an article that is not in the fact file: the search', d['screen'] == SCR['SEARCH'] and d['resumed'] == 0, f"screen {d['screen']}")
+    img3 = common.make_card(c.work / 'card-resume3.img', c.work, editions=[(c.edition, c.name)], resume=True,
+                            extra={f'/gbawiki/{c.name}.res': b'GWR1\x07\0'})
+    d = c.run('+90:', img=img3)
+    check('a cut (damaged) place file: the search', d['screen'] == SCR['SEARCH'] and d['resumed'] == 0, f"screen {d['screen']}")
 
 
 def t_editions(c, second):
@@ -354,7 +404,8 @@ def t_pages(c):
           d['screen'] == SCR['READER'] and d['page_mode'] == 1 and d['line_top'] == 0 and d['mode_switches'] == 1,
           f"screen {d['screen']} mode {d['page_mode']} top {d['line_top']} switches {d['mode_switches']}")
     sys = common.card_read(img, '/gbawiki/GBAWIKI.SYS', c.work)
-    check('the mode is saved in GBAWIKI.SYS (name, 0, 1)', sys == c.name.encode() + b'\0\1', repr(sys))
+    check('the mode is saved in GBAWIKI.SYS (name, 0, 1, then Resume last article: 1 Off on the test cards)',
+          sys == c.name.encode() + b'\0\1\1', repr(sys))
     # (the card now starts in page mode)
     d = c.run(keys(sec, *TOGGLE, *(['+10:DOWN'] * 12), *TOGGLE, '+20:'), img=img)
     d2 = c.run(keys(sec, *TOGGLE, *(['+10:DOWN'] * 12), *TOGGLE, '+10:LEFT', '+20:'), img=img)
@@ -554,7 +605,7 @@ def t_fold(c):
 
 
 TESTS = dict(boot=lambda c: boot(c), pages=t_pages, sleep=t_sleep, search=t_search, cursor=t_results_cursor, fold=t_fold, reader=t_reader, glyphs=t_glyphs, arabic=t_arabic, links=t_links, display=t_display,
-             settings=t_settings, listnav=t_listnav, bookmarks=t_bookmarks, history=t_history, models=t_models)
+             settings=t_settings, resume=t_resume, listnav=t_listnav, bookmarks=t_bookmarks, history=t_history, models=t_models)
 
 
 def main():

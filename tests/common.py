@@ -50,9 +50,14 @@ def build_runners(work):
     return exes
 
 
-def make_card(img, work, editions=(), fs='exfat', extra=None):
+def make_card(img, work, editions=(), fs='exfat', extra=None, resume=False):
     """A sparse exFAT (64 GiB) or FAT32 (32 GiB) card: editions: [(folder made by
-    tools/build_wiki.py, name)] copied into /gbawiki; extra: {card path: bytes}."""
+    tools/build_wiki.py, name)] copied into /gbawiki; extra: {card path: bytes}.
+    resume: False (the tests' default) starts one fact file with Settings > Resume last article Off
+    (its GBAWIKI.SYS), so each run starts on the search; t_resume tests it On."""
+    if not resume and len(editions) == 1:
+        extra = dict(extra or {})
+        extra.setdefault('/gbawiki/GBAWIKI.SYS', editions[0][1].encode() + b'\0\0\1')
     tree = Path(work) / ('tree-' + hashlib.md5(str(img).encode()).hexdigest()[:8])
     if tree.exists():
         shutil.rmtree(tree)

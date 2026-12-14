@@ -1,4 +1,4 @@
-# gbawiki 2.3
+# gbawiki 2.4
 
 ## Instruction manual
 
@@ -27,6 +27,9 @@ history. Nothing needs the internet once the fact file is on the card.
    follows it, B goes back.
 7. **Settings**: START+B on the search, or SELECT in an article (B comes
    back to where you were). *Controls* there lists every key.
+8. **Next start**: gbawiki opens the article you read last, on its
+   sections with the cursor on the section you opened last (*Settings >
+   Resume last article*; switch it Off to start on the search).
 
 ```screens
 01-start The search at the start
@@ -209,11 +212,25 @@ START+B on the search opens Settings, and so does SELECT in an article
 | History | the last 100 articles (their number on the right) |
 | Random article | opens any article |
 | Reading | Scrolling or Pages; A switches |
-| Controls | every key, on ten pages (Left / Right turn them) |
+| Controls | every key, on eleven pages (Left / Right turn them) |
 | Fact file | the one open; A chooses another one |
+| Resume last article | On (at first) or Off; A switches |
 | About | version, credits, halimj.itch.io |
 
-B goes back to where you were: the search, or the article at the same
+## Resume last article
+
+With *Resume last article* On (the setting at first), gbawiki remembers
+the article you read last and the section you opened last. It saves them
+by itself whenever you open an article or a section; no key is needed,
+and sleep (L+R) saves nothing. The next start opens that article on its
+sections, with the cursor on that section (L opens it). B goes to the
+search as usual.
+
+If that article is not in the fact file any more (for example a newer
+Wikipedia renamed it without a redirect), the start opens the search.
+Switched Off, every start opens the search.
+
+B in Settings goes back to where you were: the search, or the article at the same
 section and line. Random article, a bookmark or the history open that
 article instead; choosing another fact file goes to the search.
 
@@ -221,10 +238,13 @@ article instead; choosing another fact file goes to the search.
 
 gbawiki only writes into `/gbawiki` and never changes a fact file:
 
-- `GBAWIKI.SYS`: the fact file you chose last and the reading mode.
+- `GBAWIKI.SYS`: the fact file you chose last, the reading mode and
+  Resume last article (On or Off).
 - `NAME.bmk`: the bookmarks of fact file NAME, one title per line (plain
   text, you can edit it on a computer).
 - `NAME.hst`: the history of fact file NAME.
+- `NAME.res`: the article and section read last in fact file NAME (by
+  title, so it is found again in a newer build).
 
 A fact file built again (a newer Wikipedia) keeps its bookmarks, because
 they are stored by title; its history starts empty.
@@ -255,7 +275,7 @@ screen uses two pages, so it does not flicker while scrolling or typing.
 
 ## About / licence
 
-gbawiki 2.3 by halimj, halimj.itch.io. Article text: Wikipedia,
+gbawiki 2.4 by halimj, halimj.itch.io. Article text: Wikipedia,
 CC BY-SA 4.0; fact files you share fall under it too. Typing: gbawriter
 (GPL-3.0). SD card: gbaSD. Decompression: miniz (MIT). Font: SuperFW;
 Arabic: Ghoulam by Imad AlFil (CC BY 4.0).

@@ -98,10 +98,11 @@ struct gbv_stats {
   uint32_t bookmarks, bookmarked, bookmarks_deleted, bookmarks_moved; /* 1392: bookmarks of the fact file; added; deleted; moves */
   uint32_t to_summary, history_count, history_opened, hist_save_cycles;
   uint32_t hist_row_cycles, settings_from_article, missing_glyphs, page_mode;
-  uint32_t sleeps, wakes, page_turns, mode_switches;                  /* 1424: L+R sleeps (Stops); wakes; page turns; Reading switched */                                     /* 1408: SELECT in the reader (to the Summary) */
+  uint32_t sleeps, wakes, page_turns, mode_switches;
+  uint32_t resumed, resume_saves, resume_sec, resume_pad;             /* 1456: 1 when the start reopened the last article; places saved; its section (0xFFFF none) */                  /* 1424: L+R sleeps (Stops); wakes; page turns; Reading switched */                                     /* 1408: SELECT in the reader (to the Summary) */
 };
 _Static_assert(__builtin_offsetof(struct gbv_stats, seek) == 256, "stats layout");
-_Static_assert(sizeof(struct gbv_stats) == 1456, "stats layout");
+_Static_assert(sizeof(struct gbv_stats) == 1472, "stats layout");
 
 #define STATS ((volatile struct gbv_stats *)GBV_STATS_ADDR)
 #endif
