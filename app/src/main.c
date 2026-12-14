@@ -19,7 +19,7 @@
 #include "wiki.h"
 #include "writer_glue.h"
 
-#define VERSION "2.0"
+#define VERSION "2.1"
 #define C_LINK RGB15(0, 6, 20)        /* link text */
 #define C_ULINE RGB15(16, 22, 31)     /* its underline */
 #define C_LABEL RGB15(12, 12, 12)     /* Facts labels */
@@ -682,7 +682,7 @@ static int reader(void) {
     for (unsigned j = page_mode ? 2 : 0; j < 4; j++) {   /* pages: Left / Right only */
       int step = 0;
       if (p & keys[j]) { step = 1; rep[j] = vblank_count + 20; armed |= keys[j]; }
-      else if ((armed & keys[j]) && (int32_t)(vblank_count - rep[j]) >= 0) { step = 1; rep[j] = vblank_count + (j < 2 ? 4 : 10); }
+      else if (!page_mode && (armed & keys[j]) && (int32_t)(vblank_count - rep[j]) >= 0) {   /* (pages: one per press, as gbareader) */ step = 1; rep[j] = vblank_count + (j < 2 ? 4 : 10); }
       if (!step) continue;
       unsigned maxtop = nlines > READ_ROWS ? nlines - READ_ROWS : 0;
       unsigned old = top;

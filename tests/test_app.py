@@ -342,6 +342,11 @@ def t_pages(c):
     d = c.run(keys(sec, '+10:RIGHT', '+10:RIGHT', '+10:LEFT', '+20:'), img=img)
     check('next start: page mode kept; Right, Right, Left: page 2 (line 9)',
           d['page_mode'] == 1 and d['line_top'] == ROWS and d['page_turns'] == 3, f"mode {d['page_mode']} top {d['line_top']} turns {d['page_turns']}")
+    d = c.run(keys(sec, '+10:RIGHT:90', '+20:'), img=img)
+    check('pages: Right held 1.5 s turns one page (no repeat, as gbareader)', d['line_top'] == ROWS and d['page_turns'] == 1,
+          f"top {d['line_top']} turns {d['page_turns']}")
+    d = c.run(keys(sec, '+10:RIGHT', '+10:RIGHT', '+10:LEFT:90', '+20:'), img=img)
+    check('pages: Left held turns one page back', d['line_top'] == ROWS and d['page_turns'] == 3, f"top {d['line_top']} turns {d['page_turns']}")
     d = c.run(keys(sec, '+10:RIGHT', '+10:UP', '+10:DOWN', '+10:DOWN', '+20:'), img=img)
     check('pages: Up / Down do nothing', d['line_top'] == ROWS and d['page_turns'] == 1, f"top {d['line_top']} turns {d['page_turns']}")
     d = c.run(keys(sec, '+10:LEFT', '+10:LEFT', '+20:'), img=img)
