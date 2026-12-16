@@ -269,7 +269,7 @@ def t_display(c):
 
 
 def t_models(c):
-    for m in ('omega', 'everdrive'):
+    for m in ('omega', 'omega-blue', 'everdrive'):
         boot(c, m)
         d = c.run(keys('+60:', open_article('abba'), '+10:A', f'w{SCR["READER"]}:', '+20:'), model=m)
         check(f'{m}: an article opens and reads', d['screen'] == SCR['READER'] and d['lines'] > 0 and d['inflate_errors'] == 0,
