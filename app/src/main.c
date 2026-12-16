@@ -976,7 +976,7 @@ static const char *const ctl_lines[][9] = {
   {"#Settings > Bookmarks", "A: open the article.", "Hold A + Up/Down: move it.", "START: delete it (asks first).",
    "B: back.", "#Settings > History", "The last 100 articles,", "newest on top. A: open one."},
   {"L+R together: sleep. The", "screen goes off and the GBA", "uses almost no power.", "#Wake up", "Hold START for 1 second.",
-   "Shorter: it sleeps on.", "#Where", "Everywhere but the search", "(L and R type there)."},
+   "SELECT instead: night mode", "(dark, saved; START: day).", "#Where", "Everywhere but the search."},
 };
 
 static char ed_names[WIKI_MAX_EDITIONS][20];
@@ -984,7 +984,7 @@ static char ed_labels[WIKI_MAX_EDITIONS][48];
 static int n_eds;
 
 /* GBAWIKI.SYS: the edition's name, a 0 byte, the reading mode (1: pages; missing: scrolling), then
-   Resume last article (1: off; missing: on) */
+   Resume last article (1: off; missing: on), then night mode (2.5: 1 on; missing: off) */
 #define SYS_PATH "/gbawiki/GBAWIKI.SYS"
 static void save_edition(const char *name) {
   FIL f;
@@ -995,6 +995,8 @@ static void save_edition(const char *name) {
   f_write(&f, &pm, 1, &w);
   uint8_t ro = (uint8_t)!resume_on;
   f_write(&f, &ro, 1, &w);
+  uint8_t nm = (uint8_t)scr_night_on();
+  f_write(&f, &nm, 1, &w);
   f_close(&f);
 }
 
@@ -1012,7 +1014,15 @@ static int saved_edition(char *out) {     /* the edition chosen last (GBAWIKI.SY
   out[n] = 0;
   page_mode = n + 1 < got && b[n + 1] == 1;
   resume_on = !(n + 2 < got && b[n + 2] == 1);
+  scr_set_night(n + 3 < got && b[n + 3] == 1);   /* 2.5: night mode comes back */
+  STATS->night = scr_night_on();
   return ok && out[0];
+}
+
+/* 2.5: night mode switched at a wake-up (ui_sleep): saved with the edition */
+void ui_night_changed(unsigned on) {
+  (void)on;
+  if (wiki.name[0]) save_edition(wiki.name);
 }
 
 /* opens edition i (fatal when it cannot be read: its files are missing) */

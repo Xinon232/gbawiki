@@ -488,6 +488,19 @@ def t_sleep(c):
           f"Stop {d['stop_calls']} screen {d['screen']} bookmarked {d['bookmarked']}")
     d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:L+R:4', '+40:START:70', '+40:'), img=img)
     check('Settings: L+R sleeps and wakes there', d['stop_calls'] == 1 and d['screen'] == SETTINGS, f"Stop {d['stop_calls']} screen {d['screen']}")
+    # 2.5: SELECT held 1 s wakes into night mode (dark page, saved); a restart keeps it; START wakes into day mode
+    shots = c.work / 'shots-night'
+    for f in shots.glob('*.ppm') if shots.exists() else []:
+        f.unlink()
+    d = c.run(keys(sec, '+1:SHOT:1', '+10:L+R:4', '+40:SELECT:70', '+40:SHOT:1', '+20:'), img=img, shots=shots)
+    lum = [sum(Image.open(f).convert('L').getdata()) / 38400 for f in sorted(shots.glob('*.ppm'))]
+    check('night: SELECT 1 s wakes into night mode, the page dark (text light)', d['night'] == 1 and d['wakes'] == 1 and len(lum) == 2
+          and lum[0] > 180 and lum[1] < 70 and d['screen'] == SCR['READER'], f"night {d['night']} lum {lum}")
+    d0 = c.run(keys('+60:'), img=img)
+    d = c.run(keys(sec, '+10:L+R:4', '+40:START:70', '+40:'), img=img)
+    d2 = c.run(keys('+60:'), img=img)
+    check('night: kept after a restart; START 1 s wakes into day mode (saved)', d0['night'] == 1 and d['night'] == 0 and d2['night'] == 0,
+          f"{d0['night']} {d['night']} {d2['night']}")
     d = c.run(keys('+60:', type_keys('ab'), '+20:L+R:4', '+60:'), img=img)
     check('search: L+R does not sleep (L and R type there)', d['stop_calls'] == 0 and d['screen'] == SCR['SEARCH'],
           f"Stop {d['stop_calls']} screen {d['screen']}")
