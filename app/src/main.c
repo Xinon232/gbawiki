@@ -19,7 +19,7 @@
 #include "wiki.h"
 #include "writer_glue.h"
 
-#define VERSION "2.5"
+#define VERSION "2.6"
 #define C_LINK RGB15(0, 6, 20)        /* link text */
 #define C_ULINE RGB15(16, 22, 31)     /* its underline */
 #define C_LABEL RGB15(12, 12, 12)     /* Facts labels */
@@ -703,7 +703,12 @@ static int follow_link(void) {
     return 0;
   }
   sec_top[cur_sec] = (uint16_t)top;
-  push_place();
+  /* No article twice in the back history: a link to one already in it (A > B > A) goes back to it,
+     the steps after it are dropped, so B still leads straight back. */
+  unsigned k = 0;
+  while (k < nhist && hist[k].art != a) k++;
+  if (k < nhist) { nhist = k; STATS->history = nhist; }
+  else if (a != cur_art) push_place();
   if (!open_article(a)) { message("gbawiki", "The article could not be read.\n\nA: OK"); return 0; }
   hist_add(a);
   STATS->links_followed++;

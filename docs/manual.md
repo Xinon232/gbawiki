@@ -1,4 +1,4 @@
-# gbawiki 2.5
+# gbawiki 2.6
 
 ## Instruction manual
 
@@ -168,7 +168,9 @@ the page that holds the line you were at. The choice is kept on the card.
 
 Links are blue and underlined. R and L only pick links that are on the
 screen. Following a link opens that article; B on its sections comes back
-to the article you came from, at the place you left. A link to an article
+to the article you came from, at the place you left. A link back to an
+article you came from goes back to it, so B never has to pass the same
+article twice. A link to an article
 that is not in the fact file says so. The percentage at the top right
 shows how far into the section you are.
 
@@ -279,7 +281,7 @@ screen uses two pages, so it does not flicker while scrolling or typing.
 
 ## About / licence
 
-gbawiki 2.5 by halimj, halimj.itch.io. Article text: Wikipedia,
+gbawiki 2.6 by halimj, halimj.itch.io. Article text: Wikipedia,
 CC BY-SA 4.0; fact files you share fall under it too. Typing: gbawriter
 (GPL-3.0). SD card: gbaSD. Decompression: miniz (MIT). Font: SuperFW;
 Arabic: Ghoulam by Imad AlFil (CC BY 4.0).

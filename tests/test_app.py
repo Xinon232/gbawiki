@@ -197,6 +197,45 @@ def t_links(c):
           f"article {d3['article']} screen {d3['screen']} history {d3['history']} top {d3['line_top']}/{d1['line_top']}")
 
 
+def first_link(c, aid):
+    """The article the summary's first link leads to (no redirect), or None."""
+    t, links, secs = c.wiki.record(aid)
+    if not secs:
+        return None
+    s = c.wiki.text(secs[0])
+    i = s.find(b'\x01')
+    if i < 0:
+        return None
+    k, = struct.unpack_from('<H', s, i + 1)
+    q = read_wiki.fold(links[k])
+    for key, _, b, redirect in c.wiki.find(q, 4):
+        if key == q:
+            return None if redirect else b
+    return None
+
+
+def t_backlink(c):
+    """29: a link to an article already in the back history goes back to it (A > B > A: history 0)."""
+    for key, title, aid, redirect in c.wiki.find('a', 3000):
+        if redirect or not typeable(title) or len(title) > 12 or c.aid(title) != aid:
+            continue
+        b = first_link(c, aid)
+        if b is None or b == aid or first_link(c, b) != aid:
+            continue
+        break
+    else:
+        check('backlink: an article whose first link links back', False, 'none found')
+        return
+    k = keys('+60:', open_article(title), '+10:A', f'w{SCR["READER"]}:', '+20:R', '+20:A', f'w{SCR["ARTICLE"]}:',
+             '+20:A', f'w{SCR["READER"]}:', '+20:R', '+20:A', '+60:')
+    d = c.run(k)
+    check(f'link back to {title} (A > B > A): back at A, back history empty, not a second copy',
+          d['article'] == aid and d['history'] == 0 and d['links_followed'] == 2,
+          f"article {d['article']}/{aid} history {d['history']} followed {d['links_followed']}")
+    d2 = c.run(keys(k, f'w{SCR["ARTICLE"]}:', '+30:B', '+60:'))
+    check('... one B then: the search', d2['screen'] == SCR['SEARCH'], f"screen {d2['screen']}")
+
+
 def burst_pictures(d, below=0):
     """[picture, refreshes shown] in order; below: only rows from there down count
     (the typing hint "abc" at the top right shows while a key is held)."""
@@ -344,7 +383,7 @@ def t_resume(c):
     check('Settings: Resume last article is the row above About, On', d['sel'] == d['count'] - 2, f"sel {d['sel']} count {d['count']}")
     d = c.run(keys('+60:', f'w{SCR["ARTICLE"]}:', '+20:SELECT', f'w{SETTINGS}:', '+20:UP', '+10:UP', '+10:A', '+30:'), img=img)
     sysf = common.card_read(img, '/gbawiki/GBAWIKI.SYS', c.work)
-    check('A switches it Off (saved in GBAWIKI.SYS)', sysf is not None and sysf.endswith(b'\0\0\1'), repr(sysf))
+    check('A switches it Off (saved in GBAWIKI.SYS)', sysf is not None and sysf[:-1].endswith(b'\0\0\1') and sysf[-1:] == b'\0', repr(sysf))   # (2.5: then night mode, 0)
     d = c.run('+90:', img=img)
     check('Off: the start opens the search', d['screen'] == SCR['SEARCH'] and d['resumed'] == 0, f"screen {d['screen']}")
     d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:UP', '+10:UP', '+10:A', '+30:'), img=img)
@@ -405,7 +444,7 @@ def t_pages(c):
           f"screen {d['screen']} mode {d['page_mode']} top {d['line_top']} switches {d['mode_switches']}")
     sys = common.card_read(img, '/gbawiki/GBAWIKI.SYS', c.work)
     check('the mode is saved in GBAWIKI.SYS (name, 0, 1, then Resume last article: 1 Off on the test cards)',
-          sys == c.name.encode() + b'\0\1\1', repr(sys))
+          sys == c.name.encode() + b'\0\1\1\0', repr(sys))   # (2.5: then night mode, 0)
     # (the card now starts in page mode)
     d = c.run(keys(sec, *TOGGLE, *(['+10:DOWN'] * 12), *TOGGLE, '+20:'), img=img)
     d2 = c.run(keys(sec, *TOGGLE, *(['+10:DOWN'] * 12), *TOGGLE, '+10:LEFT', '+20:'), img=img)
@@ -617,7 +656,7 @@ def t_fold(c):
               f"article {d['article']} want {c.aid(want)}")
 
 
-TESTS = dict(boot=lambda c: boot(c), pages=t_pages, sleep=t_sleep, search=t_search, cursor=t_results_cursor, fold=t_fold, reader=t_reader, glyphs=t_glyphs, arabic=t_arabic, links=t_links, display=t_display,
+TESTS = dict(boot=lambda c: boot(c), pages=t_pages, sleep=t_sleep, search=t_search, cursor=t_results_cursor, fold=t_fold, reader=t_reader, glyphs=t_glyphs, arabic=t_arabic, links=t_links, backlink=t_backlink, display=t_display,
              settings=t_settings, resume=t_resume, listnav=t_listnav, bookmarks=t_bookmarks, history=t_history, models=t_models)
 
 
