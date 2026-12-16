@@ -257,6 +257,10 @@ shorter press lets it sleep on. The START that wakes it does nothing else,
 and all keys are ignored until you have let go of them. Sleep works
 everywhere except on the search screen, where L and R type.
 
+**Night mode:** wake it with **SELECT held for 1 second** instead and the
+pages turn dark (light text on black, links light blue). It is saved and
+stays after a restart; waking with START turns it off.
+
 ## Messages
 
 | Message | |
