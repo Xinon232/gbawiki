@@ -1,4 +1,4 @@
-# gbawiki 2.8
+# gbawiki 2.9
 
 ## Instruction manual
 
@@ -222,7 +222,7 @@ START+B on the search opens Settings, and so does SELECT in an article
 | Controls | every key, on eleven pages (Left / Right turn them) |
 | Fact file | the one open; A chooses another one |
 | Resume last article | On (at first) or Off; A switches |
-| About | version, credits, halimj.itch.io |
+| Credits | version, license and source, the parts made by others |
 
 ## Resume last article
 
@@ -285,9 +285,10 @@ gbawiki runs on the SuperCard SD, the EZ-Flash Omega / Omega DE (start it
 from the SD card) and the EverDrive GBA (tested in an emulator so far). The
 screen uses two pages, so it does not flicker while scrolling or typing.
 
-## About / licence
+## Credits / licence
 
-gbawiki 2.8 by halimj, halimj.itch.io. Article text: Wikipedia,
+gbawiki 2.9 by halimj (more apps: halimj.itch.io). Source code:
+github.com/Xinon232/gbawiki. No warranty. Article text: Wikipedia,
 CC BY-SA 4.0; fact files you share fall under it too. Typing: gbawriter
 (GPL-3.0). SD card: gbaSD. Decompression: miniz (MIT). Font: SuperFW;
 Arabic: Ghoulam by Imad AlFil (CC BY 4.0).

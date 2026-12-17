@@ -328,7 +328,7 @@ def t_settings(c):
     d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+10:A', f'w{SCR["CONTROLS"]}:', '+20:RIGHT', '+20:'))
     check('Settings > Controls (the search results first, then gbawriter\'s typing)', d['screen'] == SCR['CONTROLS'], f"screen {d['screen']}")
     d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:UP', '+10:A', f'w{SCR["ABOUT"]}:', '+20:'))
-    check('Settings > About', d['screen'] == SCR['ABOUT'], f"screen {d['screen']}")
+    check('Settings > Credits', d['screen'] == SCR['ABOUT'], f"screen {d['screen']}")
     d = c.run(keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+8:DOWN', '+10:A', '+30:'))
     check('one fact file: Fact file says so', d['screen'] == SCR['MESSAGE'] and d['editions_switched'] == 0, f"screen {d['screen']}")
 
@@ -352,7 +352,7 @@ def t_listnav(c):
 
 def t_resume(c):
     """2.4: the start opens the article read last, its sections with the cursor on the one opened last
-    (/gbawiki/NAME.res); Settings > Resume last article (above About, On at first) Off: the search."""
+    (/gbawiki/NAME.res); Settings > Resume last article (above Credits, On at first) Off: the search."""
     img = common.make_card(c.work / 'card-resume.img', c.work, editions=[(c.edition, c.name)], resume=True)
     ab = c.aid('ABBA')
     t, links, secs = c.wiki.record(ab)
@@ -380,7 +380,7 @@ def t_resume(c):
     check('an article opened without a section: the start opens it on its first row',
           d['resumed'] == 1 and d['article'] == c.aid(other) and d['sel'] == 0, f"article {d['article']} sel {d['sel']}")
     d = c.run(keys('+60:', f'w{SCR["ARTICLE"]}:', '+20:SELECT', f'w{SETTINGS}:', '+20:UP', '+10:UP', '+20:'), img=img)
-    check('Settings: Resume last article is the row above About, On', d['sel'] == d['count'] - 2, f"sel {d['sel']} count {d['count']}")
+    check('Settings: Resume last article is the row above Credits, On', d['sel'] == d['count'] - 2, f"sel {d['sel']} count {d['count']}")
     d = c.run(keys('+60:', f'w{SCR["ARTICLE"]}:', '+20:SELECT', f'w{SETTINGS}:', '+20:UP', '+10:UP', '+10:A', '+30:'), img=img)
     sysf = common.card_read(img, '/gbawiki/GBAWIKI.SYS', c.work)
     check('A switches it Off (saved in GBAWIKI.SYS)', sysf is not None and sysf[:-1].endswith(b'\0\0\1') and sysf[-1:] == b'\0', repr(sysf))   # (2.5: then night mode, 0)

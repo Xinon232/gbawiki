@@ -19,7 +19,7 @@
 #include "wiki.h"
 #include "writer_glue.h"
 
-#define VERSION "2.8"
+#define VERSION "2.9"
 #define C_LINK RGB15(0, 6, 20)        /* link text */
 #define C_ULINE RGB15(16, 22, 31)     /* its underline */
 #define C_LABEL RGB15(12, 12, 12)     /* Facts labels */
@@ -1088,10 +1088,12 @@ static int search(void) {
 }
 
 /* ---- settings (START+B on the search, SELECT in an article) ---- */
-static const char *const about_titles[] = {"About gbawiki"};
+static const char *const about_titles[] = {"Credits", "Parts made by others"};
 static const char *const about_lines[][9] = {
-  {"gbawiki " VERSION " by halimj", "Wikipedia from the SD card.", "halimj.itch.io", "Text: Wikipedia (CC BY-SA 4.0).",
-   "Typing: GBAWriter's (GPL-3.0).", "SD: gbaSD. Inflate: miniz (MIT).", "Fonts: SuperFW; Arabic: Ghoulam", "(CC BY 4.0, Imad AlFil).", "Keys: Settings > Controls"},
+  {"gbawiki " VERSION, "(c) 2026 halimj", "GPL-3.0-or-later", "No warranty.", "#Source:", "github.com/Xinon232/gbawiki",
+   "#More apps:", "halimj.itch.io", "Keys: Settings > Controls"},
+  {"#Text: Wikipedia, CC BY-SA 4.0", "Fact files fall under it too.", "#Typing: gbawriter (GPL-3.0)", "#SD card: gbaSD and FatFs",
+   "#Inflate: miniz (MIT)", "#Fonts: SuperFW (GPL)", "#Arabic: Ghoulam by Imad AlFil,", "CC BY 4.0", "More in NOTICES.md"},
 };
 
 /* Controls: the search's keys first, then gbawriter's typing (its own help, gbawriter's writer_help.cpp), then reading. */
@@ -1230,7 +1232,7 @@ static void settings_row(const struct list *l, unsigned i, struct row *o) {
   } else if (i == ROW_RESUME) {
     fmt_s(o->text, "Resume last article");
     fmt_s(o->right, resume_on ? "On" : "Off");
-  } else fmt_s(o->text, i == ROW_RANDOM ? "Random article" : i == ROW_CONTROLS ? "Controls" : "About");
+  } else fmt_s(o->text, i == ROW_RANDOM ? "Random article" : i == ROW_CONTROLS ? "Controls" : "Credits");
 }
 
 static void hist_row(const struct list *l, unsigned i, struct row *o) {
@@ -1382,7 +1384,7 @@ static int settings(void) {
     } else if (l.sel == ROW_CONTROLS) {
       ui_pages(ctl_titles, ctl_lines, sizeof ctl_titles / sizeof ctl_titles[0], SCR_GW_CONTROLS);
     } else {
-      ui_pages(about_titles, about_lines, 1, SCR_GW_ABOUT);
+      ui_pages(about_titles, about_lines, 2, SCR_GW_ABOUT);
     }
   }
 }

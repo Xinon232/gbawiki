@@ -1,6 +1,6 @@
 # Credits and licences
 
-gbawiki is by **halimj** (halimj.itch.io, halimj.itch.io),
+gbawiki is by **halimj** (halimj.itch.io),
 **GPL-3.0-or-later** (see `LICENSE`). Files written for this project start
 with "halimj, 2026. GPL-3.0-or-later."
 

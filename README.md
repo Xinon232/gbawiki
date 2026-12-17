@@ -38,7 +38,7 @@ changes it later.
   search results first, then gbawriter's typing), Fact file (choose another
   one, for example another language's Wikipedia), Resume last article
   (On at first: the next start opens the article read last, its sections
-  with the cursor on the section opened last), About.
+  with the cursor on the section opened last), Credits.
 - **Saved on the card** (in `/gbawiki`): `GBAWIKI.SYS` (the fact file you
   chose, the reading mode and Resume last article), and per fact file `NAME.bmk` (bookmarks, plain text),
   `NAME.hst` (history) and `NAME.res` (the article and section read last).

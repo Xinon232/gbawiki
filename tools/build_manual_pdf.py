@@ -159,7 +159,7 @@ while i < len(lines):
         if head == 'Instruction manual':
             story.append(Paragraph('Instruction manual · halimj', S['h1']))
         else:
-            if head in ('About / licence',):
+            if head in ('Credits / licence',):
                 story.append(PageBreak())
             else:
                 story.append(CondPageBreak(160))
