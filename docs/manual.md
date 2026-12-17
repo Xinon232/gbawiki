@@ -1,4 +1,4 @@
-# gbawiki 2.6
+# gbawiki 2.7
 
 ## Instruction manual
 
@@ -187,7 +187,8 @@ continues on the next line.
 ## Bookmarks and History
 
 **START** in an article (on its sections or while reading) bookmarks it; a
-second START says it is already there. Up to 64 bookmarks per fact file.
+second START says it is already there. Up to 100 bookmarks per fact file;
+at 100 a message asks to delete one first.
 
 *Settings > Bookmarks* lists them. A opens one. Hold A and press Up / Down
 to move it (let go of A without moving to open it instead). START on one
@@ -195,7 +196,9 @@ asks *Delete bookmark?*: Yes deletes it, No keeps it.
 
 *Settings > History* lists the last 100 articles you opened, the newest on
 top. A opens one (it moves to the top). An article opened again moves to
-the top instead of being listed twice; with 100, the oldest goes.
+the top instead of being listed twice; with 100, the oldest goes. START
+asks *Clear history?*: Yes empties the history (its file is deleted), No
+keeps it.
 
 ```screens
 08-bookmarks Settings > Bookmarks
@@ -243,7 +246,8 @@ gbawiki only writes into `/gbawiki` and never changes a fact file:
 - `GBAWIKI.SYS`: the fact file you chose last, the reading mode and
   Resume last article (On or Off).
 - `NAME.bmk`: the bookmarks of fact file NAME, one title per line (plain
-  text, you can edit it on a computer).
+  text, you can edit it on a computer). A file with more than 100 lines
+  shows the first 100; the others are kept and move up as you delete some.
 - `NAME.hst`: the history of fact file NAME.
 - `NAME.res`: the article and section read last in fact file NAME (by
   title, so it is found again in a newer build).
@@ -281,7 +285,7 @@ screen uses two pages, so it does not flicker while scrolling or typing.
 
 ## About / licence
 
-gbawiki 2.6 by halimj, halimj.itch.io. Article text: Wikipedia,
+gbawiki 2.7 by halimj, halimj.itch.io. Article text: Wikipedia,
 CC BY-SA 4.0; fact files you share fall under it too. Typing: gbawriter
 (GPL-3.0). SD card: gbaSD. Decompression: miniz (MIT). Font: SuperFW;
 Arabic: Ghoulam by Imad AlFil (CC BY 4.0).

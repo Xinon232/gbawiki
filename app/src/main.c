@@ -19,7 +19,7 @@
 #include "wiki.h"
 #include "writer_glue.h"
 
-#define VERSION "2.6"
+#define VERSION "2.7"
 #define C_LINK RGB15(0, 6, 20)        /* link text */
 #define C_ULINE RGB15(16, 22, 31)     /* its underline */
 #define C_LABEL RGB15(12, 12, 12)     /* Facts labels */
@@ -410,10 +410,37 @@ static void busy(const char *what) {
 }
 
 /* ---- bookmarks: /gbawiki/NAME.bmk, one title a line ---- */
-#define BM_MAX 64
-#define BM_LEN 128
-static char bms[BM_MAX][BM_LEN];
-static unsigned nbms;
+#define BM_MAX 100   /* (2.7: was 64) */
+#define BM_LEN 128     /* (a title of 128 bytes or more is not bookmarked) */
+/* 2.7: the titles one after another in a pool (as much RAM as the 64 fixed slots of 128 bytes
+   before); bm_off[] gives their order, so moving a bookmark only swaps two offsets. */
+#define BM_POOL 8192
+static char bm_pool[BM_POOL];
+static uint16_t bm_off[BM_MAX];
+static unsigned nbms, bm_used;
+#define BM(i) (bm_pool + bm_off[i])
+
+static int bm_add(const char *t, unsigned n) {   /* 0: no room */
+  if (nbms >= BM_MAX || bm_used + n + 1 > BM_POOL) return 0;
+  memcpy(bm_pool + bm_used, t, n);
+  bm_pool[bm_used + n] = 0;
+  bm_off[nbms++] = (uint16_t)bm_used;
+  bm_used += n + 1;
+  return 1;
+}
+
+static void bm_del(unsigned i) {
+  unsigned o = bm_off[i], n = (unsigned)strlen(bm_pool + o) + 1;
+  memmove(bm_pool + o, bm_pool + o + n, bm_used - o - n);
+  bm_used -= n;
+  memmove(bm_off + i, bm_off + i + 1, (nbms - i - 1) * sizeof bm_off[0]);
+  nbms--;
+  for (unsigned k = 0; k < nbms; k++)
+    if (bm_off[k] > o) bm_off[k] = (uint16_t)(bm_off[k] - n);
+}
+/* 2.7: a file with more than BM_MAX lines (edited on a PC): where the lines not loaded begin.
+   They are kept when the bookmarks are saved, and move up as bookmarks are deleted. */
+static uint32_t bm_tail;
 
 static char *bm_path(char *o) {
   o = fmt_s(o, "/gbawiki/");
@@ -422,28 +449,41 @@ static char *bm_path(char *o) {
   return o;
 }
 
+static char *bm_tmp_path(char *o) {
+  return fmt_s(bm_path(o), ".tmp");
+}
+
 static void bm_load(void) {
   char path[48];
   bm_path(path);
-  nbms = 0;
+  nbms = bm_used = 0;
+  bm_tail = 0;
   FIL f;
-  if (f_open(&f, path, FA_READ) != FR_OK) return;
+  if (f_open(&f, path, FA_READ) != FR_OK) {
+    char tmp[52];                                  /* (power lost between delete and rename: the new file) */
+    if (f_rename(bm_tmp_path(tmp), path) != FR_OK || f_open(&f, path, FA_READ) != FR_OK) return;
+  }
   static char buf[512];
   unsigned len = 0;
+  uint32_t base = 0;                               /* the file offset of buf[0] */
   UINT got;
   for (;;) {
     if (f_read(&f, buf + len, sizeof buf - len, &got) != FR_OK) break;
     len += got;
     unsigned s = 0;
-    for (unsigned i = 0; i < len; i++)
+    for (unsigned i = 0; i < len && !bm_tail; i++)
       if (buf[i] == '\n') {
         unsigned n = i - s;
         if (n && buf[i - 1] == '\r') n--;
-        if (n && n < BM_LEN && nbms < BM_MAX) { memcpy(bms[nbms], buf + s, n); bms[nbms][n] = 0; nbms++; }
+        if (n && n < BM_LEN) {
+          if (!bm_add(buf + s, n)) { bm_tail = base + s; break; }   /* (full: the rest stays in the file) */
+        }
         s = i + 1;
       }
+    if (bm_tail) break;
     memmove(buf, buf + s, len - s);
     len -= s;
+    base += s;
     if (!got || len == sizeof buf) break;
   }
   f_close(&f);
@@ -455,11 +495,31 @@ static int bm_save(void) {
   bm_path(path);
   FIL f;
   UINT w;
-  if (f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return 0;
+  char tmp[52];
+  bm_tmp_path(tmp);
+  /* with lines not loaded: a new file (ours, then the old file's rest), then it replaces the old one */
+  if (f_open(&f, bm_tail ? tmp : path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return 0;
   int ok = 1;
   for (unsigned i = 0; i < nbms && ok; i++)
-    ok = f_write(&f, bms[i], (UINT)strlen(bms[i]), &w) == FR_OK && f_write(&f, "\n", 1, &w) == FR_OK;
+    ok = f_write(&f, BM(i), (UINT)strlen(BM(i)), &w) == FR_OK && f_write(&f, "\n", 1, &w) == FR_OK;
+  if (bm_tail && ok) {
+    FIL old;
+    ok = f_open(&old, path, FA_READ) == FR_OK;
+    if (ok) {
+      static char buf[512];
+      UINT got;
+      ok = f_lseek(&old, bm_tail) == FR_OK;
+      while (ok && f_read(&old, buf, sizeof buf, &got) == FR_OK && got)
+        ok = f_write(&f, buf, got, &w) == FR_OK && w == got;
+      f_close(&old);
+    }
+  }
   ok = f_close(&f) == FR_OK && ok;
+  if (bm_tail) {
+    if (ok) ok = f_unlink(path) == FR_OK && f_rename(tmp, path) == FR_OK;
+    else f_unlink(tmp);
+    if (ok) bm_load();                             /* (a deleted bookmark: the next line not loaded comes in) */
+  }
   STATS->bookmarks = nbms;
   return ok;
 }
@@ -616,17 +676,17 @@ static void hist_title(unsigned i, char *out) {
 static void bookmark_current(void) {
   static char m[400];
   for (unsigned i = 0; i < nbms; i++)
-    if (!strcmp(bms[i], art_title)) {
+    if (!strcmp(BM(i), art_title)) {
       char *o = fmt_s(m, "Already bookmarked:\n");
       o = fmt_s(o, art_title);
       fmt_s(o, "\n\nA: OK");
       message("Bookmarks", m);
       return;
     }
-  if (nbms >= BM_MAX) { message("Bookmarks", "64 bookmarks are the most.\nDelete one first (Settings >\nBookmarks, START on it).\n\nA: OK"); return; }
+  if (nbms >= BM_MAX) { message("Bookmarks", "100 bookmarks are the most.\nDelete one first (Settings >\nBookmarks, START on it).\n\nA: OK"); return; }
   if (strlen(art_title) >= BM_LEN) { message("Bookmarks", "This title is too long\nto bookmark.\n\nA: OK"); return; }
-  strcpy(bms[nbms++], art_title);
-  if (!bm_save()) { nbms--; message("Bookmarks", "The bookmark could not be\nsaved on the SD card.\n\nA: OK"); return; }
+  if (!bm_add(art_title, (unsigned)strlen(art_title))) { message("Bookmarks", "There is no room for more\nbookmarks. Delete one first\n(Settings > Bookmarks,\nSTART on it).\n\nA: OK"); return; }
+  if (!bm_save()) { bm_del(nbms - 1); message("Bookmarks", "The bookmark could not be\nsaved on the SD card.\n\nA: OK"); return; }
   STATS->bookmarked++;
   char *o = fmt_s(m, "Bookmarked:\n");
   o = fmt_s(o, art_title);
@@ -979,7 +1039,8 @@ static const char *const ctl_lines[][9] = {
   {"#Scrolling", "Up/Down: scroll.", "Left/Right: a screen.", "#Pages (Settings > Reading)", "Left/Right: page before / next.",
    "Up/Down: nothing.", "#Both", "R/L: pick a link. A: follow it.", "B: sections. SELECT: Settings."},
   {"#Settings > Bookmarks", "A: open the article.", "Hold A + Up/Down: move it.", "START: delete it (asks first).",
-   "B: back.", "#Settings > History", "The last 100 articles,", "newest on top. A: open one."},
+   "B: back.", "#Settings > History", "The last 100 articles,", "newest on top. A: open one.",
+   "START: clear it (asks first)."},
   {"L+R together: sleep. The", "screen goes off and the GBA", "uses almost no power.", "#Wake up", "Hold START for 1 second.",
    "SELECT instead: night mode", "(dark, saved; START: day).", "#Where", "Everywhere but the search."},
 };
@@ -1104,7 +1165,7 @@ static void hist_row(const struct list *l, unsigned i, struct row *o) {
 
 /* the history: the last 100 opened articles, newest on top; A opens one (1), B back (0) */
 static int history(void) {
-  struct list l = {.title = "History", .count = nhist_ids, .exits = KEY_A | KEY_B, .lock = 1, .screen = SCR_HISTORY,
+  struct list l = {.title = "History", .count = nhist_ids, .exits = KEY_A | KEY_B | KEY_START, .lock = 1, .screen = SCR_HISTORY,
                    .row = hist_row, .empty = "No articles opened yet.\n\nThe last 100 articles\nyou open are listed here."};
   for (;;) {
     l.count = nhist_ids;
@@ -1115,6 +1176,21 @@ static int history(void) {
     if (hist_open) f_close(&hist_f);
     hist_open = 0;
     if (k == LIST_LOCK) { ui_sleep(); continue; }
+    if (k == KEY_START && nhist_ids) {               /* 2.7: clear the history (asks first) */
+      static const char *const yn[] = {"No", "Yes"};
+      if (ui_choose("Clear history?", yn, 2, 0, SCR_CONFIRM) == 1) {
+        char path[48];
+        hist_path(path);
+        FRESULT r = f_unlink(path);
+        if (r == FR_OK || r == FR_NO_FILE) {
+          nhist_ids = 0;
+          STATS->history_count = 0;
+        } else message("History", "The history could not be\ncleared on the SD card.\n\nA: OK");
+      }
+      l.sel = 0;
+      l.top = 0;
+      continue;
+    }
     if (k != KEY_A || !nhist_ids) return 0;
     uint32_t a = hist_ids[l.sel];
     busy("Opening...");
@@ -1128,7 +1204,7 @@ static int history(void) {
 
 static void bm_row(const struct list *l, unsigned i, struct row *o) {
   (void)l;
-  fmt_s(o->text, bms[i]);
+  fmt_s(o->text, BM(i));
 }
 
 /* the bookmarks: A opens one (1); A held + Up / Down moves it; START deletes one (asks first), B back (0) */
@@ -1146,8 +1222,7 @@ static int bookmarks(void) {
       static char t[40];
       fmt_s(t, "Delete bookmark?");
       if (ui_choose(t, yn, 2, 0, SCR_CONFIRM) == 1) {
-        memmove(bms[l.sel], bms[l.sel + 1], (size_t)(nbms - l.sel - 1) * BM_LEN);
-        nbms--;
+        bm_del(l.sel);
         if (!bm_save()) message("Bookmarks", "The bookmarks could not be\nsaved on the SD card.\n\nA: OK");
         STATS->bookmarks_deleted++;
       }
@@ -1161,11 +1236,10 @@ static int bookmarks(void) {
       if (!(input_held & KEY_A)) break;
       int d = (p & KEY_UP) ? -1 : (p & KEY_DOWN) ? 1 : 0;
       if (!d || (d < 0 && !l.sel) || (d > 0 && l.sel + 1 >= nbms)) continue;
-      static char tmp[BM_LEN];
       unsigned o = l.sel + (unsigned)d;
-      memcpy(tmp, bms[l.sel], BM_LEN);
-      memcpy(bms[l.sel], bms[o], BM_LEN);
-      memcpy(bms[o], tmp, BM_LEN);
+      uint16_t t = bm_off[l.sel];
+      bm_off[l.sel] = bm_off[o];
+      bm_off[o] = t;
       l.sel = o;
       moved = 1;
       STATS->bookmarks_moved++;
@@ -1177,7 +1251,7 @@ static int bookmarks(void) {
     }
     uint32_t a;
     busy("Opening...");
-    if (!wiki_find(bms[l.sel], &a) || !open_article(a)) {
+    if (!wiki_find(BM(l.sel), &a) || !open_article(a)) {
       message("Bookmarks", "This article is not in\nthis fact file any more.\n\nA: OK");
       continue;
     }

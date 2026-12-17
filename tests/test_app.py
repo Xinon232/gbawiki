@@ -588,6 +588,41 @@ def t_bookmarks(c):
     common.make_card(img, c.work, editions=[(c.edition, c.name)])      # (a clean card for the other tests)
 
 
+def t_bm_limits(c):
+    """2.7: 100 bookmarks; a file with more lines (edited on a PC) keeps them when bookmarks change."""
+    lines = [f'Title {i:03d}' for i in range(103)]
+    img = common.make_card(c.work / 'card-bm.img', c.work, editions=[(c.edition, c.name)],
+                           extra={f'/gbawiki/{c.name}.bmk': ''.join(t + '\n' for t in lines).encode()})
+    open_bm = keys('+60:START+B', f'w{SETTINGS}:', '+20:A', f'w{SCR["BOOKMARKS"]}:')
+    d = c.run(keys(open_bm, '+30:'), img=img)
+    check('a file of 103 lines: 100 bookmarks listed', d['count'] == 100 and d['bookmarks'] == 100, f"count {d['count']}")
+    d = c.run(keys(open_bm, '+20:START', f'w{SCR["CONFIRM"]}:', '+20:DOWN', '+10:A', f'w{SCR["BOOKMARKS"]}:', '+30:'), img=img)
+    bm = common.card_read(img, f'/gbawiki/{c.name}.bmk', c.work)
+    want = ''.join(t + '\n' for t in lines[1:]).encode()
+    check('deleting one keeps the lines not listed; the next one moves into the list (100 again)',
+          bm == want and d['count'] == 100 and d['bookmarks_deleted'] == 1, f"count {d['count']} file {len(bm or b'')}/{len(want)} bytes")
+    d = c.run(keys(open_bm, '+20:A:10', '+0:A+DOWN:4', '+0:A:10', '+40:'), img=img)
+    bm = common.card_read(img, f'/gbawiki/{c.name}.bmk', c.work)
+    want = ''.join(t + '\n' for t in [lines[2], lines[1]] + lines[3:]).encode()
+    check('moving one keeps them too', bm == want and d['bookmarks_moved'] == 1, f"file {len(bm or b'')}/{len(want)} bytes")
+    d = c.run(keys('+60:', open_article('abba'), '+20:START', f'w{SCR["MESSAGE"]}:', '+30:'), img=img)
+    bm2 = common.card_read(img, f'/gbawiki/{c.name}.bmk', c.work)
+    check('START with 100 bookmarks: a message, nothing added', d['screen'] == SCR['MESSAGE'] and d['bookmarked'] == 0 and bm2 == bm,
+          f"screen {d['screen']} bookmarked {d['bookmarked']}")
+    # long titles fill the 8 KB of titles before 100: the rest stays in the file the same way
+    long_ = [f'Long {i:03d} ' + 'x' * 110 for i in range(80)]          # (119 bytes + the line end)
+    img = common.make_card(c.work / 'card-bm.img', c.work, editions=[(c.edition, c.name)],
+                           extra={f'/gbawiki/{c.name}.bmk': ''.join(t + '\n' for t in long_).encode()})
+    fit = 8192 // 120
+    d = c.run(keys(open_bm, '+30:'), img=img)
+    check(f'80 very long titles: the {fit} that fit in 8 KB are listed', d['count'] == fit, f"count {d['count']}")
+    d = c.run(keys(open_bm, '+20:START', f'w{SCR["CONFIRM"]}:', '+20:DOWN', '+10:A', f'w{SCR["BOOKMARKS"]}:', '+30:'), img=img)
+    bm = common.card_read(img, f'/gbawiki/{c.name}.bmk', c.work)
+    check('... deleting one keeps the other 79 in the file', bm == ''.join(t + '\n' for t in long_[1:]).encode() and d['count'] == fit,
+          f"count {d['count']} file {len(bm or b'')} bytes")
+    common.make_card(img, c.work, editions=[(c.edition, c.name)])
+
+
 def hist_ids(h):
     """The article numbers in a history file (newest first), or None."""
     if not h or len(h) < 512 or h[:4] != b'GWH2':
@@ -622,6 +657,17 @@ def t_history(c):
           and d['screen'] in (SCR['ARTICLE'], SCR['READER']), f"opened {d['history_opened']} article {d['article']}")
     h = common.card_read(img, f'/gbawiki/{c.name}.hst', c.work)
     check('... and it moves to the top', hist_ids(h) == [c.aid(t), ab], repr(hist_ids(h)))
+    open_h = keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+10:A', f'w{SCR["HISTORY"]}:')
+    d = c.run(keys(open_h, '+20:START', f'w{SCR["CONFIRM"]}:', '+20:A', f'w{SCR["HISTORY"]}:', '+30:'), img=img)
+    check('START in the history asks "Clear history?"; No keeps it', d['count'] == 2 and d['history_count'] == 2
+          and common.card_read(img, f'/gbawiki/{c.name}.hst', c.work) is not None, f"count {d['count']}")
+    d = c.run(keys(open_h, '+20:START', f'w{SCR["CONFIRM"]}:', '+20:DOWN', '+10:A', f'w{SCR["HISTORY"]}:', '+30:'), img=img)
+    check('Yes clears it (the file is deleted), the list stays open, empty', d['screen'] == SCR['HISTORY'] and d['count'] == 0
+          and d['history_count'] == 0 and common.card_read(img, f'/gbawiki/{c.name}.hst', c.work) is None,
+          f"screen {d['screen']} count {d['count']}")
+    c.run(keys('+60:', open_article('abba'), '+30:'), img=img)
+    h = common.card_read(img, f'/gbawiki/{c.name}.hst', c.work)
+    check('... and starts again with the next article', hist_ids(h) == [ab], repr(hist_ids(h)))
     # a full history (100): the oldest goes; paging through the full list stays quick
     full = [i for i in range(1, c.wiki.articles, max(1, c.wiki.articles // 120)) if i != ab][:100]
     img2 = c.work / 'card-hist.img'
@@ -656,7 +702,7 @@ def t_fold(c):
               f"article {d['article']} want {c.aid(want)}")
 
 
-TESTS = dict(boot=lambda c: boot(c), pages=t_pages, sleep=t_sleep, search=t_search, cursor=t_results_cursor, fold=t_fold, reader=t_reader, glyphs=t_glyphs, arabic=t_arabic, links=t_links, backlink=t_backlink, display=t_display,
+TESTS = dict(boot=lambda c: boot(c), pages=t_pages, sleep=t_sleep, search=t_search, cursor=t_results_cursor, fold=t_fold, reader=t_reader, glyphs=t_glyphs, arabic=t_arabic, links=t_links, backlink=t_backlink, bm_limits=t_bm_limits, display=t_display,
              settings=t_settings, resume=t_resume, listnav=t_listnav, bookmarks=t_bookmarks, history=t_history, models=t_models)
 
 
