@@ -196,9 +196,9 @@ asks *Delete bookmark?*: Yes deletes it, No keeps it.
 
 *Settings > History* lists the last 100 articles you opened, the newest on
 top. A opens one (it moves to the top). An article opened again moves to
-the top instead of being listed twice; with 100, the oldest goes. START
-asks *Clear history?*: Yes empties the history (its file is deleted), No
-keeps it.
+the top instead of being listed twice; with 100, the oldest goes. START on
+one offers *Delete this one* (it leaves the list) and *Clear history*, which
+asks again: Yes empties the history (its file is deleted), No keeps it.
 
 ```screens
 08-bookmarks Settings > Bookmarks

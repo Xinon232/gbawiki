@@ -659,9 +659,20 @@ def t_history(c):
     check('... and it moves to the top', hist_ids(h) == [c.aid(t), ab], repr(hist_ids(h)))
     open_h = keys('+60:START+B', f'w{SETTINGS}:', '+20:DOWN', '+10:A', f'w{SCR["HISTORY"]}:')
     d = c.run(keys(open_h, '+20:START', f'w{SCR["CONFIRM"]}:', '+20:A', f'w{SCR["HISTORY"]}:', '+30:'), img=img)
-    check('START in the history asks "Clear history?"; No keeps it', d['count'] == 2 and d['history_count'] == 2
-          and common.card_read(img, f'/gbawiki/{c.name}.hst', c.work) is not None, f"count {d['count']}")
+    check('START in the history: a choice; Cancel keeps everything', d['count'] == 2 and d['history_count'] == 2, f"count {d['count']}")
     d = c.run(keys(open_h, '+20:START', f'w{SCR["CONFIRM"]}:', '+20:DOWN', '+10:A', f'w{SCR["HISTORY"]}:', '+30:'), img=img)
+    h = common.card_read(img, f'/gbawiki/{c.name}.hst', c.work)
+    check('Delete this one: the entry leaves the list (saved), the list stays open', d['screen'] == SCR['HISTORY'] and d['count'] == 1
+          and hist_ids(h) == [ab] and hist_titles(h) == ['ABBA'], f"screen {d['screen']} count {d['count']} {hist_ids(h)}")
+    c.run(keys('+60:', open_article(t), '+30:'), img=img)
+    h = common.card_read(img, f'/gbawiki/{c.name}.hst', c.work)
+    check('... a new article then takes a free title slot', hist_ids(h) == [c.aid(t), ab]
+          and hist_titles(h) == [c.wiki.record(c.aid(t))[0], 'ABBA'], f"{hist_ids(h)} {hist_titles(h) if h else None}")
+    clear = keys(open_h, '+20:START', f'w{SCR["CONFIRM"]}:', '+20:DOWN', '+10:DOWN', '+10:A', f'w{SCR["CONFIRM"]}:')
+    d = c.run(keys(clear, '+20:A', f'w{SCR["HISTORY"]}:', '+30:'), img=img)
+    check('Clear history asks again; No keeps it', d['count'] == 2 and d['history_count'] == 2
+          and common.card_read(img, f'/gbawiki/{c.name}.hst', c.work) is not None, f"count {d['count']}")
+    d = c.run(keys(clear, '+20:DOWN', '+10:A', f'w{SCR["HISTORY"]}:', '+30:'), img=img)
     check('Yes clears it (the file is deleted), the list stays open, empty', d['screen'] == SCR['HISTORY'] and d['count'] == 0
           and d['history_count'] == 0 and common.card_read(img, f'/gbawiki/{c.name}.hst', c.work) is None,
           f"screen {d['screen']} count {d['count']}")

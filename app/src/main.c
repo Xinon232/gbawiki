@@ -616,6 +616,35 @@ static int resume_load(uint32_t *a, int *sec) {
   return wiki_find((const char *)b + 8, a);
 }
 
+/* the list's header (articles, slots) written at the start of the open history file */
+static void hist_write_hdr(FIL *f) {
+  static uint32_t hdr[HIST_HDR / 4];
+  UINT w;
+  memset(hdr, 0, sizeof hdr);
+  memcpy(hdr, "GWH2", 4);
+  hdr[1] = wiki.articles;
+  hdr[2] = nhist_ids;
+  memcpy(hdr + 3, hist_slot, nhist_ids);
+  memcpy(hdr + 3 + HIST_MAX / 4, hist_ids, nhist_ids * sizeof hist_ids[0]);
+  if (f_lseek(f, 0) == FR_OK) f_write(f, hdr, HIST_HDR, &w);
+}
+
+/* 2.7: one entry out of the history (its title slot is free again); 0 when the card failed */
+static int hist_remove(unsigned k) {
+  if (k >= nhist_ids) return 1;
+  memmove(hist_ids + k, hist_ids + k + 1, (nhist_ids - k - 1) * sizeof hist_ids[0]);
+  memmove(hist_slot + k, hist_slot + k + 1, nhist_ids - k - 1);
+  nhist_ids--;
+  STATS->history_count = nhist_ids;
+  char path[48];
+  hist_path(path);
+  if (!nhist_ids) { FRESULT r = f_unlink(path); return r == FR_OK || r == FR_NO_FILE; }
+  FIL f;
+  if (f_open(&f, path, FA_READ | FA_WRITE | FA_OPEN_ALWAYS) != FR_OK) return 0;
+  hist_write_hdr(&f);
+  return f_close(&f) == FR_OK;
+}
+
 /* the article just opened (art_title is its title) goes on top */
 static void hist_add(uint32_t a) {
   resume_save(-1);
@@ -626,19 +655,18 @@ static void hist_add(uint32_t a) {
   int fresh = k == nhist_ids;
   uint8_t s;
   if (!fresh) s = hist_slot[k];
-  else if (nhist_ids < HIST_MAX) s = (uint8_t)nhist_ids, k = nhist_ids++;
+  else if (nhist_ids < HIST_MAX) {                /* a free slot (2.7: entries can be removed, so not always the next) */
+    uint8_t used[HIST_MAX] = {0};
+    for (unsigned i = 0; i < nhist_ids; i++) used[hist_slot[i]] = 1;
+    s = 0;
+    while (used[s]) s++;
+    k = nhist_ids++;
+  }
   else k = HIST_MAX - 1, s = hist_slot[k];        /* (full: the oldest goes, its slot is reused) */
   memmove(hist_ids + 1, hist_ids, k * sizeof hist_ids[0]);
   memmove(hist_slot + 1, hist_slot, k);
   hist_ids[0] = a;
   hist_slot[0] = s;
-  static uint32_t hdr[HIST_HDR / 4];
-  memset(hdr, 0, sizeof hdr);
-  memcpy(hdr, "GWH2", 4);
-  hdr[1] = wiki.articles;
-  hdr[2] = nhist_ids;
-  memcpy(hdr + 3, hist_slot, nhist_ids);
-  memcpy(hdr + 3 + HIST_MAX / 4, hist_ids, nhist_ids * sizeof hist_ids[0]);
   char path[48];
   hist_path(path);
   FIL f;
@@ -653,7 +681,7 @@ static void hist_add(uint32_t a) {
       memcpy(t, art_title, n);
       if (f_lseek(&f, HIST_HDR + (FSIZE_t)s * HIST_TITLE) == FR_OK) f_write(&f, t, HIST_TITLE, &w);
     }
-    if (f_lseek(&f, 0) == FR_OK) f_write(&f, hdr, HIST_HDR, &w);
+    hist_write_hdr(&f);
     f_close(&f);
   }
   uint32_t t = cycles() - t0;
@@ -1040,7 +1068,7 @@ static const char *const ctl_lines[][9] = {
    "Up/Down: nothing.", "#Both", "R/L: pick a link. A: follow it.", "B: sections. SELECT: Settings."},
   {"#Settings > Bookmarks", "A: open the article.", "Hold A + Up/Down: move it.", "START: delete it (asks first).",
    "B: back.", "#Settings > History", "The last 100 articles,", "newest on top. A: open one.",
-   "START: clear it (asks first)."},
+   "START: delete one or clear all."},
   {"L+R together: sleep. The", "screen goes off and the GBA", "uses almost no power.", "#Wake up", "Hold START for 1 second.",
    "SELECT instead: night mode", "(dark, saved; START: day).", "#Where", "Everywhere but the search."},
 };
@@ -1176,19 +1204,26 @@ static int history(void) {
     if (hist_open) f_close(&hist_f);
     hist_open = 0;
     if (k == LIST_LOCK) { ui_sleep(); continue; }
-    if (k == KEY_START && nhist_ids) {               /* 2.7: clear the history (asks first) */
+    if (k == KEY_START && nhist_ids) {               /* 2.7: delete this entry, or clear the history (asks first) */
+      static const char *const what[] = {"Cancel", "Delete this one", "Clear history"};
       static const char *const yn[] = {"No", "Yes"};
-      if (ui_choose("Clear history?", yn, 2, 0, SCR_CONFIRM) == 1) {
+      int c = ui_choose("History", what, 3, 0, SCR_CONFIRM);
+      if (c == 1) {
+        if (!hist_remove(l.sel)) message("History", "The history could not be\nsaved on the SD card.\n\nA: OK");
+        if (l.sel >= nhist_ids && nhist_ids) l.sel = nhist_ids - 1;
+        if (l.top > l.sel) l.top = l.sel;
+        continue;
+      }
+      if (c == 2 && ui_choose("Clear history?", yn, 2, 0, SCR_CONFIRM) == 1) {
         char path[48];
         hist_path(path);
         FRESULT r = f_unlink(path);
         if (r == FR_OK || r == FR_NO_FILE) {
           nhist_ids = 0;
           STATS->history_count = 0;
+          l.sel = l.top = 0;
         } else message("History", "The history could not be\ncleared on the SD card.\n\nA: OK");
       }
-      l.sel = 0;
-      l.top = 0;
       continue;
     }
     if (k != KEY_A || !nhist_ids) return 0;
