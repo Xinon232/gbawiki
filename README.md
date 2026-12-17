@@ -5,7 +5,7 @@ with GBAWriter's keys, pick a section of an article (Summary and Facts come
 first), read it, follow links. Runs on SuperCard SD, EZ-Flash Omega and
 EverDrive GBA (gbaSD).
 
-- `roms/gbawiki.gba`: the app (1.1)
+- The app (gbawiki.gba): download it from halimj.itch.io, or build it with `python3 app/build.py`; `roms/SHA256SUMS` has its checksum
 - `tools/builder_app.py`: the builder program (Windows, Mac, Linux): tick the Wikipedias you want, it downloads
   and builds their fact files (`tools/package_builder.py` packages it)
 - `tools/build_wiki.py`: a Wikipedia dump (`*-pages-articles.xml.bz2`) ->

@@ -6,3 +6,4 @@ tests/bench/runner
 __pycache__/
 app/build/
 builder-dist/
+roms/*.gba
