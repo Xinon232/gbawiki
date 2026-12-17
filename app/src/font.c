@@ -154,46 +154,76 @@ unsigned txt_width(const char *s) {
 
 static uint16_t cols[256];
 
-/* Right-to-left: each run of Arabic (with the spaces and punctuation between
- * its letters) is drawn in reverse. Lines are wrapped first, so a phrase
- * over two lines keeps its order. Widths don't change. */
-static int is_rtl(uint32_t c) { return (c >= 0x600 && c <= 0x6ff) || (c >= AR_PUA && c < AR_PUA + AR_GLYPHS); }
-static int is_neutral(uint32_t c) {
-  return c < 0x80 && !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'));
-}
-static uint32_t mirrored(uint32_t c) {
-  switch (c) { case '(': return ')'; case ')': return '('; case '[': return ']'; case ']': return '[';
-               case '{': return '}'; case '}': return '{'; case '<': return '>'; case '>': return '<'; }
-  return c;
+/* Right to left: a simplified Unicode bidi (bidi_line.h): the line's side
+ * from its first letter, Latin words and numbers inside Arabic left to
+ * right, brackets mirrored. Lines are wrapped first, so a phrase over two
+ * lines keeps its order. Widths don't change. */
+#define BIDI_RTL(c) (((c) >= 0x600 && (c) <= 0x6ff) || ((c) >= AR_PUA && (c) < AR_PUA + AR_GLYPHS))
+#include "bidi_line.h"
+static uint16_t bcp[320];
+static uint8_t blv[320], btag[320];
+static char out[1024];
+static int raw;
+void txt_raw(int on) { raw = on; }
+static char *put_u8(char *o, uint32_t c) {
+  if (c < 0x80) *o++ = (char)c;
+  else if (c < 0x800) { *o++ = (char)(0xc0 | c >> 6); *o++ = (char)(0x80 | (c & 63)); }
+  else { *o++ = (char)(0xe0 | c >> 12); *o++ = (char)(0x80 | (c >> 6 & 63)); *o++ = (char)(0x80 | (c & 63)); }
+  return o;
 }
 static const char *visual(const char *s) {
+  if (raw) return s;
   const uint8_t *b = (const uint8_t *)s;
   int any = 0;
   for (; *b; b++)
     if (*b == 0xd8 || *b == 0xd9 || *b == 0xda || *b == 0xdb || (*b == 0xef && (b[1] == 0x80 || b[1] == 0x81))) { any = 1; break; }
   if (!any) return s;
-  static uint32_t cp[320];
-  static char out[1024];
   unsigned n = 0;
-  for (const char *p = s; *p; ) { if (n == 320) return s; cp[n++] = utf8_next(&p); }
-  for (unsigned i = 0; i < n; ) {
-    if (!is_rtl(cp[i])) { i++; continue; }
-    unsigned last = i, j = i + 1;
-    while (j < n && (is_rtl(cp[j]) || is_neutral(cp[j]))) { if (is_rtl(cp[j])) last = j; j++; }
-    for (unsigned a = i, z = last; a < z; a++, z--) { uint32_t t = cp[a]; cp[a] = cp[z]; cp[z] = t; }
-    for (unsigned a = i; a <= last; a++) cp[a] = mirrored(cp[a]);
-    i = last + 1;
-  }
+  for (const char *p = s; *p; ) { if (n == 320) return s; uint32_t c = utf8_next(&p); bcp[n++] = c > 0xffff ? 0xfffd : (uint16_t)c; }
+  bidi_line(bcp, blv, 0, n, -1);
   char *o = out;
-  for (unsigned i = 0; i < n && o < out + sizeof out - 5; i++) {
-    uint32_t c = cp[i];
-    if (c < 0x80) *o++ = (char)c;
-    else if (c < 0x800) { *o++ = (char)(0xc0 | c >> 6); *o++ = (char)(0x80 | (c & 63)); }
-    else if (c < 0x10000) { *o++ = (char)(0xe0 | c >> 12); *o++ = (char)(0x80 | (c >> 6 & 63)); *o++ = (char)(0x80 | (c & 63)); }
-    else { *o++ = (char)(0xf0 | c >> 18); *o++ = (char)(0x80 | (c >> 12 & 63)); *o++ = (char)(0x80 | (c >> 6 & 63)); *o++ = (char)(0x80 | (c & 63)); }
-  }
+  for (unsigned i = 0; i < n && o < out + sizeof out - 4; i++) o = put_u8(o, bcp[i]);
   *o = 0;
   return out;
+}
+
+/* Article text with link marks (1 lo hi: a link starts, 2: it ends; other
+ * bytes below 0x20 ignored). txt_rtl: its first letter is Arabic. */
+int txt_rtl(const uint8_t *t, unsigned n) {
+  for (unsigned i = 0; i < n; ) {
+    if (t[i] == 1) { i += 3; continue; }
+    if (t[i] < 0x20) { i++; continue; }
+    const char *p = (const char *)t + i;
+    unsigned d = bidi_class(utf8_next(&p));
+    i = (unsigned)((const uint8_t *)p - t);
+    if (d < 2) return (int)d;
+  }
+  return 0;
+}
+/* The same text in screen order: its code points (*cp) each tagged with the
+ * number of the stretch it came from (*tag: 0 before the first mark, +1 at
+ * each mark). Returns how many. */
+unsigned txt_order(const uint8_t *t, unsigned n, int base, const uint16_t **cp, const uint8_t **tag) {
+  unsigned k = 0, seg = 0;
+  for (unsigned i = 0; i < n && k < 320; ) {
+    if (t[i] == 1) { seg++; i += 3; continue; }
+    if (t[i] == 2) { seg++; i++; continue; }
+    if (t[i] < 0x20) { i++; continue; }
+    const char *p = (const char *)t + i;
+    uint32_t c = utf8_next(&p);
+    i = (unsigned)((const uint8_t *)p - t);
+    bcp[k] = c > 0xffff ? 0xfffd : (uint16_t)c;
+    btag[k++] = (uint8_t)seg;
+  }
+  bidi_line(bcp, blv, btag, k, base);
+  *cp = bcp; *tag = btag;
+  return k;
+}
+/* Code points as UTF-8 into o (at most cap - 1 bytes and a 0). */
+void txt_utf8(char *o, unsigned cap, const uint16_t *cp, unsigned n) {
+  char *e = o + cap - 4;
+  for (unsigned i = 0; i < n && o < e; i++) o = put_u8(o, cp[i]);
+  *o = 0;
 }
 
 unsigned txt_columns(const char *s, unsigned from, unsigned width, uint16_t *out) {

@@ -19,7 +19,7 @@
 #include "wiki.h"
 #include "writer_glue.h"
 
-#define VERSION "2.7"
+#define VERSION "2.8"
 #define C_LINK RGB15(0, 6, 20)        /* link text */
 #define C_ULINE RGB15(16, 22, 31)     /* its underline */
 #define C_LABEL RGB15(12, 12, 12)     /* Facts labels */
@@ -112,7 +112,7 @@ static int text_cut;
 
 struct piece { uint16_t off; uint8_t len, in; uint16_t link; };
 struct vline { struct piece a, b; uint8_t flags, ax; uint8_t bx, pad; };
-enum { VL_SEP = 1, VL_BULLET = 2, VL_GAP = 4, VL_LABEL = 8, VL_NOTE = 16 };
+enum { VL_SEP = 1, VL_BULLET = 2, VL_GAP = 4, VL_LABEL = 8, VL_NOTE = 16, VL_RTL = 32 };
 #define MAX_LINES 2048u
 static struct vline lines[MAX_LINES];
 static unsigned nlines;
@@ -203,6 +203,7 @@ static void layout_text(void) {
     if (s < pe) {
       if (!first && !(item && prev_item)) { struct vline *g = new_line(); if (g) g->flags = VL_GAP; }
       unsigned x = item ? TEXT_X + 12 : TEXT_X;
+      int rtl = txt_rtl(text + s, pe - s);        /* an Arabic paragraph: right-aligned */
       unsigned n = wrap(s, pe, TEXT_X1 - x, &in, &link, pc, 256);
       for (unsigned k = 0; k < n; k++) {
         struct vline *v = new_line();
@@ -210,6 +211,7 @@ static void layout_text(void) {
         v->a = pc[k];
         v->ax = (uint8_t)x;
         if (item && !k) v->flags |= VL_BULLET;
+        if (rtl) v->flags |= VL_RTL;
       }
       first = 0;
       prev_item = item;
@@ -301,8 +303,61 @@ static void note_link(unsigned l) {
 
 /* A piece at x, y: plain text in fg, links in the link colour, underlined;
  * the selected link on the selection colour. */
-static void draw_piece(int x, int y, const struct piece *p, uint16_t fg) {
-  static char run[260];
+static char run[260];                       /* one stretch of a piece, drawn */
+static void draw_run(int x, int y, const char *run, unsigned w, int in, unsigned link, uint16_t fg) {
+  if (in) {
+    if ((int)link == link_sel) ui_fill(x - 1, y, (int)w + 2, 16, C_BLUE);
+    txt_draw(x, y, 0, 240, run, 0, C_LINK);
+    ui_fill(x, y + 14, (int)w, 1, C_ULINE);
+  } else {
+    txt_draw(x, y, 0, 240, run, 0, fg);
+  }
+}
+/* With Arabic in it, the whole piece is put in screen order first (links
+ * stay where they belong in the sentence), then drawn stretch by stretch;
+ * right_x >= 0: right-aligned there (an Arabic paragraph). */
+static int piece_bidi(int x, int right_x, int y, const struct piece *p, uint16_t fg) {
+  const uint8_t *t = text + p->off;
+  unsigned n = p->len, ar = 0;
+  for (unsigned i = 0; i < n; i++) if ((t[i] >= 0xd8 && t[i] <= 0xdb) || (t[i] == 0xef && i + 1 < n && (t[i + 1] == 0x80 || t[i + 1] == 0x81))) { ar = 1; break; }
+  if (!ar && right_x < 0) return 0;
+  static uint8_t seg_in[64];
+  static uint16_t seg_link[64];
+  unsigned ns = 0;
+  int in = p->in;
+  unsigned link = p->link;
+  seg_in[0] = (uint8_t)in; seg_link[0] = (uint16_t)link;
+  if (in) note_link(link);
+  for (unsigned i = 0; i < n; ) {               /* each stretch's link (in reading order: the link list) */
+    if (t[i] == 1 && i + 3 <= n) { in = 1; link = t[i + 1] | t[i + 2] << 8; i += 3; note_link(link); }
+    else if (t[i] == 2) { in = 0; i++; }
+    else { i++; continue; }
+    if (ns < 63) { ns++; seg_in[ns] = (uint8_t)in; seg_link[ns] = (uint16_t)link; }
+  }
+  const uint16_t *cp;
+  const uint8_t *tag;
+  unsigned k = txt_order(t, n, right_x >= 0 ? 1 : -1, &cp, &tag);
+  if (right_x >= 0) {
+    unsigned w = 0;
+    for (unsigned i = 0; i < k; i++) w += txt_advance(cp[i]);
+    x = right_x - (int)w;
+  }
+  txt_raw(1);
+  for (unsigned i = 0; i < k; ) {
+    unsigned j = i;
+    while (j < k && tag[j] == tag[i]) j++;
+    unsigned sg = tag[i] < 64 ? tag[i] : 63;
+    txt_utf8(run, sizeof run, cp + i, j - i);
+    unsigned w = txt_width(run);
+    draw_run(x, y, run, w, seg_in[sg], seg_link[sg], fg);
+    x += (int)w;
+    i = j;
+  }
+  txt_raw(0);
+  return 1;
+}
+static void draw_piece(int x, int y, const struct piece *p, uint16_t fg, int right_x) {
+  if (piece_bidi(x, right_x, y, p, fg)) return;
   int in = p->in;
   unsigned link = p->link;
   uint32_t i = p->off, end = p->off + p->len;
@@ -318,14 +373,8 @@ static void draw_piece(int x, int y, const struct piece *p, uint16_t fg) {
     run[n] = 0;
     if (n) {
       unsigned w = txt_width(run);
-      if (in) {
-        note_link(link);
-        if ((int)link == link_sel) ui_fill(x - 1, y, (int)w + 2, 16, C_BLUE);
-        txt_draw(x, y, 0, 240, run, 0, C_LINK);
-        ui_fill(x, y + 14, (int)w, 1, C_ULINE);
-      } else {
-        txt_draw(x, y, 0, 240, run, 0, fg);
-      }
+      if (in) note_link(link);
+      draw_run(x, y, run, w, in, link, fg);
       x += (int)w;
     }
     if (i < end && text[i] == 1) {
@@ -362,9 +411,10 @@ static void draw_reader(void) {
       txt_draw(TEXT_X, y, 0, 240, "(the rest is too long)", 0, C_GREY);
       continue;
     }
-    if (v->flags & VL_BULLET) ui_fill(TEXT_X + 3, y + 7, 4, 4, C_BLACK);
-    if (v->a.len) draw_piece(v->ax, y, &v->a, (v->flags & VL_LABEL) ? C_LABEL : C_BLACK);
-    if (v->b.len) draw_piece(v->bx, y, &v->b, C_BLACK);
+    int rtl = (v->flags & VL_RTL) != 0;            /* right-aligned, the bullet on the right */
+    if (v->flags & VL_BULLET) ui_fill(rtl ? TEXT_X1 - 7 : TEXT_X + 3, y + 7, 4, 4, C_BLACK);
+    if (v->a.len) draw_piece(v->ax, y, &v->a, (v->flags & VL_LABEL) ? C_LABEL : C_BLACK, rtl ? TEXT_X1 - (v->ax - TEXT_X) : -1);
+    if (v->b.len) draw_piece(v->bx, y, &v->b, C_BLACK, -1);
   }
   if (link_sel >= 0) {                     /* (the selected link scrolled away: none) */
     int seen = 0;

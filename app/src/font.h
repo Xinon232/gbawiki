@@ -22,6 +22,10 @@ void txt_draw_bg(int x, int y, int x0, int x1, const char *s, unsigned skip, uin
 size_t txt_fit(const char *s, unsigned width, unsigned *whole);
 /* Text columns [from, from + width) of s as 16-bit column masks (bit 0 the
  * top row) into cols; returns the columns that have text. */
+void txt_raw(int on);   /* 1: draw strings as they are (already in screen order) */
+int txt_rtl(const uint8_t *t, unsigned n);
+unsigned txt_order(const uint8_t *t, unsigned n, int base, const uint16_t **cp, const uint8_t **tag);
+void txt_utf8(char *o, unsigned cap, const uint16_t *cp, unsigned n);
 unsigned txt_columns(const char *s, unsigned from, unsigned width, uint16_t *cols);
 unsigned small_width(const char *s);
 void small_draw(int x, int y, const char *s, uint16_t color);
