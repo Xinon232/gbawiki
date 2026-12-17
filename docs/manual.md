@@ -1,4 +1,4 @@
-# gbawiki 2.9
+# gbawiki 40.0
 
 ## Instruction manual
 
@@ -287,7 +287,7 @@ screen uses two pages, so it does not flicker while scrolling or typing.
 
 ## Credits / licence
 
-gbawiki 2.9 by halimj (more apps: halimj.itch.io). Source code:
+gbawiki 40.0 by halimj (more apps: halimj.itch.io). Source code:
 github.com/Xinon232/gbawiki. No warranty. Article text: Wikipedia,
 CC BY-SA 4.0; fact files you share fall under it too. Typing: gbawriter
 (GPL-3.0). SD card: gbaSD. Decompression: miniz (MIT). Font: SuperFW;
