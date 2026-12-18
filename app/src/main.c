@@ -1055,6 +1055,9 @@ static void draw_search(void) {
     txt_draw(6, y, 0, x1, cut, 0, C_BLACK);
     if (h->redirect) small_draw(SCR_W - 6 - (int)small_width("->"), y + 5, "->", C_GREY);
   }
+#ifdef GBW_PORT
+  { int end = ROW_Y + 18 + (int)RES_ROWS * 16; if (end < SCR_H - 14) ui_fill(0, end, SCR_W, SCR_H - 14 - end, C_WHITE); }
+#endif
   ui_fill(0, SCR_H - 14, SCR_W, 14, C_WHITE);   /* the keys, small and light grey */
   small_draw((SCR_W - (int)small_width(SEARCH_HINT)) / 2, SCR_H - 10, SEARCH_HINT, C_LIGHT);
   STATS->screen = SCR_SEARCH;
@@ -1151,7 +1154,11 @@ static const char *const ctl_lines[][9] = {
    "START: delete one or clear all."},
 #ifdef GBW_PORT
   {"L+R: sleep (not on the search).", "#Wake up", "Hold START for 1 second.", "SELECT instead: night mode", "(dark, saved; START: day).",
+#ifdef __3DS__
+   "#Screens", "Hold X 1 s: the other screen.", "Hold Y 1 s: Large / Normal.", "Lid closed: off, keys locked."},
+#else
    "#Screens", "Hold X 1 s: the other screen.", "Lid closed: the screen off,", "keys locked until it opens."},
+#endif
 #else
   {"L+R together: sleep. The", "screen goes off and the GBA", "uses almost no power.", "#Wake up", "Hold START for 1 second.",
    "SELECT instead: night mode", "(dark, saved; START: day).", "#Where", "Everywhere but the search."},
