@@ -11,7 +11,7 @@ Checks:
 4. Hold X 1 s: the top screen; the section laid out again 400 wide; saved in
    /gbawiki/SCREEN.3DS and after a restart.
 5. "Large" at first (the picture drawn 1.5 / 1.33 times bigger over the
-   whole screen); hold Y 1 s: "Normal", smaller text, saved too.
+   whole screen); hold Y does nothing (always Large).
 6. Hold X again: the bottom screen.
 """
 import os
@@ -116,11 +116,11 @@ def main():
           f'{lum(t):.0f}/{lum(b):.0f}')
     tn, _ = screens(out / 'normal.png')
     big, small = title_height(t), title_height(tn)
-    check('hold Y 1 s: Normal, the title bar 1.5 times lower', 1.3 < big / max(small, 1) < 1.7, f'{big} / {small} px')
+    check('hold Y 1 s: no change (always Large)', big == small, f'{big} / {small} px')
     t, b = screens(out / 'bottom.png')
     check('hold X again: the bottom screen', lum(b) > 150 and lum(t) < 5, f'{lum(t):.0f}/{lum(b):.0f}')
     saved = (sd / 'gbawiki/SCREEN.3DS').read_bytes()
-    check('the bottom screen and Normal saved', saved == b'bottom\nnormal\n', repr(saved))
+    check('the bottom screen saved', saved.startswith(b'bottom\n'), repr(saved))
 
     print(f'{len(FAILS)} failed' if FAILS else 'all passed')
     return 1 if FAILS else 0

@@ -1154,11 +1154,7 @@ static const char *const ctl_lines[][9] = {
    "START: delete one or clear all."},
 #ifdef GBW_PORT
   {"L+R: sleep (not on the search).", "#Wake up", "Hold START for 1 second.", "SELECT instead: night mode", "(dark, saved; START: day).",
-#ifdef __3DS__
-   "#Screens", "Hold X 1 s: the other screen.", "Hold Y 1 s: Large / Normal.", "Lid closed: off, keys locked."},
-#else
    "#Screens", "Hold X 1 s: the other screen.", "Lid closed: the screen off,", "keys locked until it opens."},
-#endif
 #else
   {"L+R together: sleep. The", "screen goes off and the GBA", "uses almost no power.", "#Wake up", "Hold START for 1 second.",
    "SELECT instead: night mode", "(dark, saved; START: day).", "#Where", "Everywhere but the search."},

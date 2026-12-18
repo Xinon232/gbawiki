@@ -82,10 +82,9 @@ in by the flashcart menu; FatFs from gbaSD).
 - It starts on the **bottom screen** (320 x 240); **hold X for 1 s** for the
   **top screen** (400 x 240): the page is laid out again for the wider
   screen, the same text at the top. Kept in `/gbawiki/SCREEN.3DS`.
-- **Large** at first: the GBA's layout drawn 1.5 times bigger on the top
-  screen (1.33 on the bottom one), over the whole screen; **hold Y for 1 s**
-  for **Normal** (smaller, more text on the screen) and back. Kept in
-  `SCREEN.3DS` too.
+- **Large**, always: the GBA's layout drawn 1.5 times bigger on the top
+  screen (1.33 on the bottom one), over the whole screen (no smaller size:
+  it is hard to read on the 3DS).
 - The D-pad or the Circle Pad; no touch controls.
 - Closing the lid turns the screens off and locks the keys until it opens.
 - Tested in Azahar (`tests/3ds/test_3ds.py`), not on real hardware yet.
