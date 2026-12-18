@@ -7,3 +7,13 @@ __pycache__/
 app/build/
 builder-dist/
 roms/*.gba
+# the DS / 3DS builds (never committed)
+nds/build/
+nds/*.nds
+nds/*.elf
+3ds/build/
+3ds/*.3dsx
+3ds/*.cia
+3ds/*.elf
+3ds/*.smdh
+3ds/*.bnr

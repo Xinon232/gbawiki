@@ -5,8 +5,13 @@
  * screen, A follows it, B goes back). Mode 4 with two pages (screen.h). */
 #include <string.h>
 #include "ff.h"
+#ifdef GBW_PORT
+#include "port.h"
+#else
 #include "cart_io.h"
 #include "ezfo_driver.h"
+#define PORT_SD_LINE "#SD card: gbaSD and FatFs"
+#endif
 #include "font.h"
 #include "clean.h"
 #include "hw.h"
@@ -119,7 +124,7 @@ static unsigned nlines;
 static int cur_sec = -1;
 
 #define TEXT_X 4
-#define TEXT_X1 236
+#define TEXT_X1 (SCR_W - 4)
 #define LABEL_W 88
 #define VALUE_X 98
 
@@ -290,7 +295,7 @@ static int open_section(int i) {
 }
 
 /* ================= drawing the reader ================= */
-#define READ_ROWS 9
+#define READ_ROWS ((unsigned)(SCR_H - ROW_Y) / 16u)   /* the GBA 9, the DS 11, the 3DS 14 */
 static unsigned top;
 static int link_sel = -1;                 /* the selected link's number in the article, -1 none */
 static uint16_t shown_links[64];
@@ -307,10 +312,10 @@ static char run[260];                       /* one stretch of a piece, drawn */
 static void draw_run(int x, int y, const char *run, unsigned w, int in, unsigned link, uint16_t fg) {
   if (in) {
     if ((int)link == link_sel) ui_fill(x - 1, y, (int)w + 2, 16, C_BLUE);
-    txt_draw(x, y, 0, 240, run, 0, C_LINK);
+    txt_draw(x, y, 0, SCR_W, run, 0, C_LINK);
     ui_fill(x, y + 14, (int)w, 1, C_ULINE);
   } else {
-    txt_draw(x, y, 0, 240, run, 0, fg);
+    txt_draw(x, y, 0, SCR_W, run, 0, fg);
   }
 }
 /* With Arabic in it, the whole piece is put in screen order first (links
@@ -399,7 +404,7 @@ static void draw_reader(void) {
   o = fmt_u(right, pct);
   fmt_s(o, "%");
   ui_header(title, right);
-  ui_fill(0, ROW_Y, 240, 160 - ROW_Y, C_WHITE);
+  ui_fill(0, ROW_Y, SCR_W, SCR_H - ROW_Y, C_WHITE);
   nshown = 0;
   for (unsigned r = 0; r < READ_ROWS; r++) {
     unsigned li = top + r;
@@ -408,7 +413,7 @@ static void draw_reader(void) {
     int y = ROW_Y + (int)r * 16;
     if (v->flags & VL_SEP) ui_fill(TEXT_X, y, TEXT_X1 - TEXT_X, 1, C_RULE);
     if (v->flags & VL_NOTE) {
-      txt_draw(TEXT_X, y, 0, 240, "(the rest is too long)", 0, C_GREY);
+      txt_draw(TEXT_X, y, 0, SCR_W, "(the rest is too long)", 0, C_GREY);
       continue;
     }
     int rtl = (v->flags & VL_RTL) != 0;            /* right-aligned, the bullet on the right */
@@ -449,13 +454,16 @@ static void message(const char *title, const char *lines_) {
   input_reset();
   for (;;) {
     ui_wait_frame();
+#ifdef GBW_PORT
+    if (ui_resized) { ui_resized = 0; ui_message(title, lines_); }   /* (the 3DS top / bottom screen) */
+#endif
     if (input_frame() & (KEY_A | KEY_B)) return;
   }
 }
 
 static void busy(const char *what) {
-  ui_fill(0, 144, 240, 16, C_WHITE);
-  small_draw((240 - (int)small_width(what)) / 2, 148, what, C_GREY);
+  ui_fill(0, SCR_H - 16, SCR_W, 16, C_WHITE);
+  small_draw((SCR_W - (int)small_width(what)) / 2, SCR_H - 12, what, C_GREY);
   scr_present();
 }
 
@@ -859,6 +867,20 @@ static void snap_page(void) {
   if (page_mode) top -= top % READ_ROWS;
 }
 
+#ifdef GBW_PORT
+/* The 3DS's other screen is wider: the section is laid out again, the same text kept at the top. */
+static void reflow(void) {
+  uint32_t off = 0;
+  for (unsigned k = top + 1; k-- > 0;) if (k < nlines && lines[k].a.len) { off = lines[k].a.off; break; }
+  if (cur_sec < 0 || !open_section(cur_sec)) return;
+  top = 0;
+  for (unsigned k = 0; k < nlines; k++) if (lines[k].a.len && lines[k].a.off <= off) top = k;
+  unsigned maxtop = nlines > READ_ROWS ? nlines - READ_ROWS : 0;
+  if (top > maxtop && !page_mode) top = maxtop;
+  snap_page();
+}
+#endif
+
 static int reader(void) {
   input_reset();
   STATS->page_mode = (uint32_t)page_mode;
@@ -869,6 +891,9 @@ static int reader(void) {
   unsigned armed = 0;                        /* keys whose press counted: only they repeat when held */
   for (;;) {
     ui_wait_frame();
+#ifdef GBW_PORT
+    if (ui_resized) { ui_resized = 0; reflow(); draw_reader(); }
+#endif
     unsigned p = input_frame(), h = input_held;
     int moved = 0;
     if ((h & (KEY_L | KEY_R)) == (KEY_L | KEY_R) && (p & (KEY_L | KEY_R))) {   /* L+R: sleep */
@@ -941,7 +966,7 @@ static int reader(void) {
 /* ---- search ---- */
 #define RESULTS 64
 #define SEARCH_HINT "START+B: Settings   START+A: Open"
-#define RES_ROWS 7                         /* (rows that fit under the typed line: 34 + 7 * 16 = 146) */
+#define RES_ROWS ((unsigned)(SCR_H - 48) / 16u)   /* (rows that fit under the typed line: 34 + 7 * 16 = 146 on the GBA) */
 static struct wiki_hit res[RESULTS];
 static unsigned nres, res_sel, res_top;
 static wiki_pos res_next;
@@ -984,9 +1009,9 @@ static void draw_status(void) {
   fmt_s(o, m);
   if (!strcmp(now, status_shown)) return;
   strcpy(status_shown, now);
-  ui_fill(150, 0, 90, ROW_Y - 1, C_WHITE);
-  if (g && g[0]) small_draw(234 - (int)small_width(g), 4, g, C_GREY);
-  if (m[0]) small_draw(234 - (int)small_width("abc") - 6 - (int)small_width(m), 4, m, C_GREY);
+  ui_fill(SCR_W - 90, 0, 90, ROW_Y - 1, C_WHITE);
+  if (g && g[0]) small_draw(SCR_W - 6 - (int)small_width(g), 4, g, C_GREY);
+  if (m[0]) small_draw(SCR_W - 6 - (int)small_width("abc") - 6 - (int)small_width(m), 4, m, C_GREY);
 }
 
 static void draw_search(void) {
@@ -997,41 +1022,41 @@ static void draw_search(void) {
   /* the typed line */
   const char *t = writer_text();
   unsigned caret = writer_caret();
-  ui_fill(0, ROW_Y, 240, 18, C_WHITE);
-  ui_fill(2, ROW_Y + 1, 236, 16, RGB15(29, 29, 29));
+  ui_fill(0, ROW_Y, SCR_W, 18, C_WHITE);
+  ui_fill(2, ROW_Y + 1, SCR_W - 4, 16, RGB15(29, 29, 29));
   static char before[80];
   unsigned n = caret < sizeof before - 1 ? caret : sizeof before - 1;
   memcpy(before, t, n);
   before[n] = 0;
   int w = (int)txt_width(before), x = 6;
-  if (x + w > 226) x = 226 - w;               /* the caret stays in view */
-  if (!t[0]) txt_draw(6, ROW_Y + 1, 0, 240, "Search", 0, C_LIGHT);
-  else txt_draw(x, ROW_Y + 1, 4, 236, t, 0, C_BLACK);
+  if (x + w > SCR_W - 14) x = SCR_W - 14 - w;               /* the caret stays in view */
+  if (!t[0]) txt_draw(6, ROW_Y + 1, 0, SCR_W, "Search", 0, C_LIGHT);
+  else txt_draw(x, ROW_Y + 1, 4, SCR_W - 4, t, 0, C_BLACK);
   ui_fill(x + w, ROW_Y + 2, 1, 14, C_BLACK);
-  ui_fill(0, ROW_Y + 17, 240, 1, C_GREY);
+  ui_fill(0, ROW_Y + 17, SCR_W, 1, C_GREY);
   /* the results */
   if (res_sel < res_top) res_top = res_sel;
   if (res_sel >= res_top + RES_ROWS) res_top = res_sel - RES_ROWS + 1;
   for (unsigned r = 0; r < RES_ROWS; r++) {
     int y = ROW_Y + 18 + (int)r * 16;
-    if (y + 16 > 160) break;
+    if (y + 16 > SCR_H) break;
     unsigned i = res_top + r;
     uint16_t bg = i == res_sel && i < nres ? C_BLUE : C_WHITE;
-    ui_fill(0, y, 240, 16, bg);
+    ui_fill(0, y, SCR_W, 16, bg);
     if (i >= nres) continue;
     struct wiki_hit *h = &res[i];
     unsigned whole;
-    unsigned x1 = h->redirect ? 210 : 234;
+    unsigned x1 = h->redirect ? SCR_W - 30 : SCR_W - 6;
     size_t k = txt_fit(h->title, x1 - 6, &whole);
     static char cut[HIT_TITLE + 4];
     memcpy(cut, h->title, k);
     cut[k] = 0;
     if (!whole) strcat(cut, "...");
     txt_draw(6, y, 0, x1, cut, 0, C_BLACK);
-    if (h->redirect) small_draw(234 - (int)small_width("->"), y + 5, "->", C_GREY);
+    if (h->redirect) small_draw(SCR_W - 6 - (int)small_width("->"), y + 5, "->", C_GREY);
   }
-  ui_fill(0, 146, 240, 14, C_WHITE);           /* the keys, small and light grey */
-  small_draw((240 - (int)small_width(SEARCH_HINT)) / 2, 150, SEARCH_HINT, C_LIGHT);
+  ui_fill(0, SCR_H - 14, SCR_W, 14, C_WHITE);   /* the keys, small and light grey */
+  small_draw((SCR_W - (int)small_width(SEARCH_HINT)) / 2, SCR_H - 10, SEARCH_HINT, C_LIGHT);
   STATS->screen = SCR_SEARCH;
   STATS->sel = res_sel;
   STATS->top = res_top;
@@ -1049,6 +1074,9 @@ static int search(void) {
   unsigned stale = input_held;               /* keys still down from the last screen (B that closed an article) */
   for (;;) {
     ui_wait_frame();
+#ifdef GBW_PORT
+    if (ui_resized) { ui_resized = 0; draw_search(); }
+#endif
     unsigned pr = input_frame();             /* (a tap the busy screen missed still counts: input_frame saw it) */
     stale &= input_held;                     /* until released, they do not type (B would delete a letter) */
     unsigned f = writer_frame((uint16_t)((input_held | pr) & ~stale));
@@ -1092,7 +1120,7 @@ static const char *const about_titles[] = {"Credits", "Parts made by others"};
 static const char *const about_lines[][9] = {
   {"gbawiki " VERSION, "(c) 2026 halimj", "GPL-3.0-or-later", "No warranty.", "#Source:", "github.com/Xinon232/gbawiki",
    "#More apps:", "halimj.itch.io", "Keys: Settings > Controls"},
-  {"#Text: Wikipedia, CC BY-SA 4.0", "Fact files fall under it too.", "#Typing: gbawriter (GPL-3.0)", "#SD card: gbaSD and FatFs",
+  {"#Text: Wikipedia, CC BY-SA 4.0", "Fact files fall under it too.", "#Typing: gbawriter (GPL-3.0)", PORT_SD_LINE,
    "#Inflate: miniz (MIT)", "#Fonts: SuperFW (GPL)", "#Arabic: Ghoulam by Imad AlFil,", "CC BY 4.0", "More in NOTICES.md"},
 };
 
@@ -1121,8 +1149,13 @@ static const char *const ctl_lines[][9] = {
   {"#Settings > Bookmarks", "A: open the article.", "Hold A + Up/Down: move it.", "START: delete it (asks first).",
    "B: back.", "#Settings > History", "The last 100 articles,", "newest on top. A: open one.",
    "START: delete one or clear all."},
+#ifdef GBW_PORT
+  {"L+R: sleep (not on the search).", "#Wake up", "Hold START for 1 second.", "SELECT instead: night mode", "(dark, saved; START: day).",
+   "#Screens", "Hold X 1 s: the other screen.", "Lid closed: the screen off,", "keys locked until it opens."},
+#else
   {"L+R together: sleep. The", "screen goes off and the GBA", "uses almost no power.", "#Wake up", "Hold START for 1 second.",
    "SELECT instead: night mode", "(dark, saved; START: day).", "#Where", "Everywhere but the search."},
+#endif
 };
 
 static char ed_names[WIKI_MAX_EDITIONS][20];
@@ -1390,9 +1423,11 @@ static int settings(void) {
 }
 
 /* ================= start ================= */
+#ifndef GBW_PORT
 static const char *cart_name(unsigned k) {
   return k == CART_SUPERCARD ? "SuperCard" : k == CART_EZFO ? "EZ-Flash Omega" : k == CART_EDGBA ? "EverDrive" : "no card";
 }
+#endif
 
 static void fatal(const char *t) {
   for (;;) { message("gbawiki", t); }
@@ -1432,6 +1467,23 @@ static void new_edition(void) {
 
 int main(void) {
   volatile struct gbv_stats *s = STATS;
+#ifdef GBW_PORT
+  port_init();                                     /* screens, keys, the refresh (app/port) */
+  s->magic = GBV_STATS_MAGIC;
+  s->state = ST_BOOT;
+  s->article = 0xFFFFFFFFu;
+  ui_begin();
+  ui_message("gbawiki", "Reading the SD card...");
+  FRESULT r = f_mount(&fs, "", 1);
+  if (r != FR_OK) {
+    static char t[160];
+    char *o = fmt_s(t, "No SD card found (");
+    o = fmt_u(o, r);
+    fmt_s(o, ").\n\nTurn the console off, check\nthe card and start again.");
+    fatal(t);
+  }
+  port_ready();                                    /* the screen chosen before (SCREEN.NDS / .3DS) */
+#else
   for (unsigned i = 0; i < 0x1000 / 4; i++) ((volatile uint32_t *)GBV_STATS_ADDR)[i] = 0;
   s->magic = GBV_STATS_MAGIC;
   s->state = ST_BOOT;
@@ -1458,6 +1510,7 @@ int main(void) {
     fmt_s(o, ").\n\nTurn the GBA off, check the\ncard and start again.");
     fatal(t);
   }
+#endif
   choose_edition();
   writer_begin("");
   s->state = ST_PICKER;

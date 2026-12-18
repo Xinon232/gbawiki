@@ -55,6 +55,37 @@ changes it later.
   no power) everywhere but on the search (L and R type there). Hold START
   for 1 second to wake up; the START that wakes does nothing else.
 
+## Nintendo DS (preview)
+
+`nds/` builds **gbawiki.nds** with BlocksDS (`make -C nds`, or the
+`skylyrac/blocksds` docker image). The same app, keys, menus, limits and
+`/gbawiki` folder as on the GBA (the same edition files, bookmarks and
+history), read from the DS flashcart's own microSD (its DLDI driver, patched
+in by the flashcart menu; FatFs from gbaSD).
+
+- 256 x 192: 11 lines a page in the reader.
+- It starts on the **bottom screen**; **hold X for 1 s** for the top screen
+  (kept in `/gbawiki/SCREEN.NDS`). No touch controls.
+- Closing the lid turns the screens off and locks the keys until it opens.
+  L+R sleeps as on the GBA (START held 1 s wakes it).
+- Tested in melonDS (`tests/nds/test_nds.py`), not on real hardware yet.
+
+## Nintendo 3DS (preview)
+
+`3ds/` builds **gbawiki.3dsx** with devkitPro (devkitARM + libctru;
+`make -C 3ds`, or the `devkitpro/devkitarm` docker image), the files on the
+3DS's own SD card (`sdmc:/gbawiki/`, the same files as on the GBA).
+
+- Copy `gbawiki.3dsx` to `/3ds/` and start it from the Homebrew Launcher, or
+  install `gbawiki.cia` (for example with FBI) for a HOME Menu icon
+  (`make -C 3ds cia`: needs bannertool and makerom).
+- It starts on the **bottom screen** (320 x 240); **hold X for 1 s** for the
+  **top screen** (400 x 240): the page is laid out again for the wider
+  screen, the same text at the top. Kept in `/gbawiki/SCREEN.3DS`.
+- The D-pad or the Circle Pad; no touch controls.
+- Closing the lid turns the screens off and locks the keys until it opens.
+- Tested in Azahar (`tests/3ds/test_3ds.py`), not on real hardware yet.
+
 ## Making an edition
 
     python3 tools/build_wiki.py simplewiki-latest-pages-articles-multistream.xml.bz2 OUT --name simplewiki \

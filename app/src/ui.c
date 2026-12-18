@@ -18,6 +18,9 @@ void ui_wait_frame(void) {
   uint32_t v = vblank_count;
   while (vblank_count == v)
     if (!(ui_idle && ui_idle())) halt();
+#ifdef GBW_PORT
+  if (port_width_changed()) { memset(scr, scr_color(C_WHITE), sizeof scr); scr_dirty(0, SCR_H); ui_resized = 1; }
+#endif
 }
 
 void ui_begin(void) {
@@ -29,21 +32,23 @@ void ui_begin(void) {
    * from its top row at that line: every new screen showed its title near
    * the bottom for one refresh (the "flash" when a list opened). */
   done = 1;
+#ifndef GBW_PORT
   R16(0x04000020) = 0x100;
   R16(0x04000022) = 0;
   R16(0x04000024) = 0;
   R16(0x04000026) = 0x100;
   R32(0x04000028) = 0;
   R32(0x0400002C) = 0;
+#endif
 }
 
 void ui_fill(int x, int y, int w, int h, uint16_t c) {
   if (x < 0) { w += x; x = 0; }
-  if (x + w > 240) w = 240 - x;
+  if (x + w > SCR_W) w = SCR_W - x;
   unsigned idx = scr_color(c);
-  for (int j = y; j < y + h && j < 160; j++) {
+  for (int j = y; j < y + h && j < SCR_H; j++) {
     if (j < 0 || w <= 0) continue;
-    memset(scr + j * 240 + x, (int)idx, (size_t)w);
+    memset(scr + j * SCR_W + x, (int)idx, (size_t)w);
   }
   scr_dirty(y, y + h);
 }
@@ -65,9 +70,9 @@ void ui_header(const char *title, const char *right) {
   if (!right && ui_clock) right = ui_clock();
   hdr_right[0] = 0;
   if (right) { strncpy(hdr_right, right, sizeof hdr_right - 1); hdr_right[sizeof hdr_right - 1] = 0; }
-  ui_fill(0, 0, 240, ROW_Y, C_WHITE);
+  ui_fill(0, 0, SCR_W, ROW_Y, C_WHITE);
   unsigned rw = right ? small_width(right) : 0;
-  int avail = 228 - 2 * (int)rw - (rw ? 8 : 0);
+  int avail = SCR_W - 12 - 2 * (int)rw - (rw ? 8 : 0);
   if (latin(title)) {
     static char t[64];
     unsigned n = 0, chars = 0, fits = small_width(title) <= (unsigned)avail;
@@ -80,14 +85,14 @@ void ui_header(const char *title, const char *right) {
       chars++;
     }
     t[n] = 0;
-    small_draw((240 - (int)small_width(t)) / 2, 4, t, C_BLACK);
+    small_draw((SCR_W - (int)small_width(t)) / 2, 4, t, C_BLACK);
   } else {
     unsigned w = txt_width(title);
-    int x = w < (unsigned)avail ? (240 - (int)w) / 2 : (240 - avail) / 2;
+    int x = w < (unsigned)avail ? (SCR_W - (int)w) / 2 : (SCR_W - avail) / 2;
     txt_draw(x, -0, x, x + avail, title, 0, C_BLACK);
   }
-  if (right) small_draw(234 - (int)rw, 4, right, C_GREY);
-  ui_fill(0, ROW_Y - 1, 240, 1, C_GREY);
+  if (right) small_draw(SCR_W - 6 - (int)rw, 4, right, C_GREY);
+  ui_fill(0, ROW_Y - 1, SCR_W, 1, C_GREY);
 }
 
 static void icon_folder(int x, int y, uint16_t c, uint16_t bg) {
@@ -109,13 +114,13 @@ static int mq_off, mq_wait, mq_hold;     /* marquee of the selected row */
 
 static int row_x(const struct row *r) { return (r->flags & RF_FOLDER) ? 21 : 6; }
 static int row_x1(const struct row *r) {
-  return r->right[0] ? 234 - (int)small_width(r->right) - 6 : 234;
+  return r->right[0] ? SCR_W - 6 - (int)small_width(r->right) - 6 : SCR_W - 6;
 }
 
 static void draw_row(struct list *l, unsigned i, unsigned skip) {
   unsigned r = i - l->top;
   int y = ROW_Y + (int)r * ROW_H;
-  if (i >= l->count) { ui_fill(0, y, 240, ROW_H, C_WHITE); return; }
+  if (i >= l->count) { ui_fill(0, y, SCR_W, ROW_H, C_WHITE); return; }
   struct row *w = &rowbuf;
   w->text[0] = w->right[0] = 0;
   w->flags = 0;
@@ -123,12 +128,12 @@ static void draw_row(struct list *l, unsigned i, unsigned skip) {
   int sel = i == l->sel && !(w->flags & (RF_GREY | RF_SUB));
   uint16_t bg = sel ? C_BLUE : C_WHITE, fg = (w->flags & RF_GREY) ? C_LIGHT : C_BLACK;
   if (w->flags & RF_SUB) {
-    ui_fill(0, y, 240, ROW_H, C_WHITE);
+    ui_fill(0, y, SCR_W, ROW_H, C_WHITE);
     small_draw(6, y + 5, w->text, C_GREY);
   } else {
     int x = row_x(w), x1 = row_x1(w);
     ui_fill(0, y, x, ROW_H, bg);
-    ui_fill(x1, y, 240 - x1, ROW_H, bg);
+    ui_fill(x1, y, SCR_W - x1, ROW_H, bg);
     if (w->flags & RF_FOLDER) icon_folder(6, y + 4, fg, bg);
     unsigned whole;
     size_t n = txt_fit(w->text, (unsigned)(x1 - x), &whole);
@@ -144,9 +149,9 @@ static void draw_row(struct list *l, unsigned i, unsigned skip) {
       unsigned tw = txt_width(w->text);
       if (x + (int)tw + 14 < x1) icon_check(x + (int)tw + 5, y + 4, fg);
     }
-    if (w->right[0]) small_draw(234 - (int)small_width(w->right), y + 5, w->right, C_GREY);
+    if (w->right[0]) small_draw(SCR_W - 6 - (int)small_width(w->right), y + 5, w->right, C_GREY);
   }
-  if (w->flags & RF_SEP) ui_fill(0, y, 240, 1, C_GREY);
+  if (w->flags & RF_SEP) ui_fill(0, y, SCR_W, 1, C_GREY);
 }
 
 static int selectable(struct list *l, unsigned i) {
@@ -183,7 +188,7 @@ void list_draw(struct list *l) {
       while (*s && *s != '\n' && n < sizeof line - 1) line[n++] = *s++;
       line[n] = 0;
       if (*s) s++;
-      txt_draw((240 - (int)txt_width(line)) / 2, ROW_Y + (int)r * ROW_H, 0, 240, line, 0, C_GREY);
+      txt_draw((SCR_W - (int)txt_width(line)) / 2, ROW_Y + (int)r * ROW_H, 0, SCR_W, line, 0, C_GREY);
     }
   }
   mq_off = 0;
@@ -267,6 +272,9 @@ unsigned list_run(struct list *l) {
   for (;;) {
     ui_wait_frame();
     if (ui_tick && ui_tick()) { input_reset(); list_draw(l); continue; }
+#ifdef GBW_PORT
+    if (ui_resized) { ui_resized = 0; list_draw(l); }
+#endif
     if (ui_clock && strcmp(ui_clock(), hdr_right)) ui_header(l->title, 0);
     unsigned p = input_frame(), h = input_held;
     if (l->lock && (h & (KEY_L | KEY_R)) == (KEY_L | KEY_R) && (p & (KEY_L | KEY_R))) return LIST_LOCK;
@@ -306,14 +314,14 @@ int ui_choose(const char *title, const char *const *opts, unsigned n, unsigned c
 void ui_message(const char *title, const char *lines) {
   ui_begin();
   ui_header(title, 0);
-  ui_fill(0, ROW_Y, 240, 160 - ROW_Y, C_WHITE);
+  ui_fill(0, ROW_Y, SCR_W, SCR_H - ROW_Y, C_WHITE);
   for (unsigned r = 0; *lines && r < ROWS; r++) {
     static char line[96];
     unsigned n = 0;
     while (*lines && *lines != '\n' && n < sizeof line - 1) line[n++] = *lines++;
     line[n] = 0;
     if (*lines) lines++;
-    txt_draw(6, ROW_Y + 1 + (int)r * ROW_H, 6, 234, line, 0, C_BLACK);
+    txt_draw(6, ROW_Y + 1 + (int)r * ROW_H, 6, SCR_W - 6, line, 0, C_BLACK);
   }
   STATS->screen = SCR_MESSAGE;
 }
@@ -325,19 +333,22 @@ int ui_pages(const char *const *titles, const char *const (*lines)[9], unsigned 
     char num[16];
     fmt_u(fmt_s(fmt_u(num, pg + 1), "/"), pages);
     ui_header(titles[pg], num);
-    ui_fill(0, ROW_Y, 240, 160 - ROW_Y, C_WHITE);
+    ui_fill(0, ROW_Y, SCR_W, SCR_H - ROW_Y, C_WHITE);
     for (unsigned i = 0; i < 9; i++) {
       const char *t = lines[pg][i];
       if (!t || !t[0]) continue;
       int y = ROW_Y + (int)i * ROW_H;
       if (t[0] == '#') small_draw(6, y + 5, t + 1, C_GREY);
-      else txt_draw(6, y, 6, 234, t, 0, C_BLACK);
+      else txt_draw(6, y, 6, SCR_W - 6, t, 0, C_BLACK);
     }
     STATS->screen = screen;
     STATS->sel = pg;
     for (;;) {
       ui_wait_frame();
       if (ui_tick && ui_tick()) { input_reset(); break; }
+#ifdef GBW_PORT
+      if (ui_resized) { ui_resized = 0; break; }
+#endif
       unsigned p = input_frame();
       if (p & KEY_B) return 0;
       if ((p & KEY_A) && pg + 1 == pages) return 1;   /* (5.1: the last About page opens Secret Settings) */
@@ -351,6 +362,23 @@ char *fmt_ms_time(char *o, uint32_t ms) { return fmt_time(o, ms / 1000u); }
 
 
 /* ---- sleep (gbamp3's player_sleep) ---- */
+#ifdef GBW_PORT
+__attribute__((weak)) void ui_night_changed(unsigned on) { (void)on; }
+void ui_sleep(void) {               /* the DS and 3DS: the screen dark until START / SELECT is held 1 s */
+  volatile struct gbv_stats *s = STATS;
+  unsigned scr = s->screen;
+  s->screen = SCR_SLEEP;
+  s->sleeps++;
+  unsigned wake = port_sleep() == KEY_SELECT ? KEY_SELECT : KEY_START;
+  s->wakes++;
+  s->screen = scr;
+  unsigned night = wake == KEY_SELECT;
+  if (night != scr_night_on()) { scr_set_night(night); ui_night_changed(night); }
+  s->night = night;
+  input_reset();
+  input_guard();
+}
+#else
 IWRAM_CODE static void key_irq(void) {
   R16(REG_IF) = 0x1000;
   R16(BIOS_IF) |= 0x1000;
@@ -401,3 +429,4 @@ void ui_sleep(void) {
   input_reset();
   input_guard();
 }
+#endif

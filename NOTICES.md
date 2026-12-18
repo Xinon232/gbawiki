@@ -30,6 +30,20 @@ with "halimj, 2026. GPL-3.0-or-later."
   (`app/vendor/ghoulam`, see its `NOTICE.txt`), converted to the GBA's
   glyph columns by `tools/make_arabic.py` (as in gbareader).
 
+## Nintendo DS and 3DS builds
+
+- **Nintendo DS** (`nds/`): BlocksDS libnds and its ARM7 core (Antonio Nino
+  Diaz and others, zlib license, https://github.com/blocksds/sdk). The file
+  system is gbaSD's FatFs, as on the GBA.
+- **Nintendo 3DS** (`3ds/`): libctru (smea, fincs, WinterMute and others,
+  zlib license, https://github.com/devkitPro/libctru), built with devkitPro /
+  devkitARM. `app/port/ff_3ds.c` (halimj, from gbamp3 / gbavideo) replaces
+  FatFs there.
+- `app/port/` (halimj, GPL-3.0-or-later): the screens, keys and lid, from
+  the gbavideo and gbamp3 ports.
+- The icons (`nds/icon.bmp`, `3ds/icon.png`, `3ds/banner.png`) are made by
+  `tools/make_icons.py` (halimj).
+
 ## The text
 
 The editions made by `tools/build_wiki.py` contain text from **Wikipedia**

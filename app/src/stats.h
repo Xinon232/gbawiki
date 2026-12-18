@@ -104,5 +104,10 @@ struct gbv_stats {
 _Static_assert(__builtin_offsetof(struct gbv_stats, seek) == 256, "stats layout");
 _Static_assert(sizeof(struct gbv_stats) == 1472, "stats layout");
 
+#ifdef GBW_PORT
+extern struct gbv_stats port_stats;   /* (the DS and 3DS: plain RAM) */
+#define STATS ((volatile struct gbv_stats *)&port_stats)
+#else
 #define STATS ((volatile struct gbv_stats *)GBV_STATS_ADDR)
+#endif
 #endif
