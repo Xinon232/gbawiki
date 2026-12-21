@@ -94,8 +94,8 @@ def main():
             assert raw.count(b'\x01') == t.count(b'\x01'), 'link bytes'
             s = t.decode('utf-8', 'replace')
             left += sum(1 for ch in s if 0x621 <= ord(ch) <= 0x64a)
-            shaped += sum(1 for ch in s if 0xf000 <= ord(ch) < 0xf080)
-            ligs += sum(1 for ch in s if 0xf000 + 119 <= ord(ch) <= 0xf000 + 126)
+            shaped += sum(1 for ch in s if 0xe800 <= ord(ch) < 0xe880)
+            ligs += sum(1 for ch in s if 0xe800 + 119 <= ord(ch) <= 0xe800 + 126)
         print(f'shaped Arabic letters {shaped}, lam-alef {ligs}, Arabic letters left unshaped {left}')
         ok = ok and left == 0 and (a.all or (shaped > 0 and ligs > 0))
     print('PASS' if ok else 'FAIL')

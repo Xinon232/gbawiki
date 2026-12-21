@@ -22,7 +22,6 @@
 #include "hw.h"
 #include "fold_table.h"
 #include "arabic_data.h"
-#include "latin_ext.h"
 
 extern const unsigned char font_pack_main[], font_pack_symbols[];
 void *font_base_addr = (void *)font_pack_main;
@@ -66,7 +65,6 @@ static uint32_t display_code(uint32_t c) {
   if (c == 0x02bb || c == 0x02bc || c == 0x02bd || c == 0x02be || c == 0x02bf || c == 0x02b9 || c == 0x02c8 || c == 0x02ca) return '\'';
   if (c == 0x02d0 || c == 0x02d1) return ':';
   if (c == 0x2217) return '*';
-  if (c >= 0x1e00 && c <= 0x1eff && latin_ext[c - 0x1e00]) return latin_ext[c - 0x1e00];   /* Vietnamese: closest letter */
   if (c >= 0x2160 && c <= 0x217f) {                              /* Roman numerals I II III V X L C D M */
     static const char rn[17] = "III.V....X..LCDM";
     char r = rn[(c - 0x2160) & 15];
@@ -158,7 +156,7 @@ static uint16_t cols[SCR_W_MAX > 256 ? SCR_W_MAX : 256];   /* (one text line's c
  * from its first letter, Latin words and numbers inside Arabic left to
  * right, brackets mirrored. Lines are wrapped first, so a phrase over two
  * lines keeps its order. Widths don't change. */
-#define BIDI_RTL(c) (((c) >= 0x600 && (c) <= 0x6ff) || ((c) >= AR_PUA && (c) < AR_PUA + AR_GLYPHS))
+#define BIDI_RTL(c) (((c) >= 0x590 && (c) <= 0x6ff) || ((c) >= AR_PUA && (c) < AR_PUA + AR_GLYPHS))
 #include "bidi_line.h"
 static uint16_t bcp[320];
 static uint8_t blv[320], btag[320];
@@ -176,10 +174,10 @@ static const char *visual(const char *s) {
   const uint8_t *b = (const uint8_t *)s;
   int any = 0;
   for (; *b; b++)
-    if (*b == 0xd8 || *b == 0xd9 || *b == 0xda || *b == 0xdb || (*b == 0xef && (b[1] == 0x80 || b[1] == 0x81))) { any = 1; break; }
+    if (*b == 0xd6 || *b == 0xd7 || *b == 0xd8 || *b == 0xd9 || *b == 0xda || *b == 0xdb || (*b == 0xee && (b[1] == 0xa0 || b[1] == 0xa1))) { any = 1; break; }
   if (!any) return s;
   unsigned n = 0;
-  for (const char *p = s; *p; ) { if (n == 320) return s; uint32_t c = utf8_next(&p); bcp[n++] = c > 0xffff ? 0xfffd : (uint16_t)c; }
+  for (const char *p = s; *p; ) { if (n == 320) return s; uint32_t c = utf8_next(&p); bcp[n++] = c > 0xffff ? 0xfe0f : (uint16_t)c; }
   bidi_line(bcp, blv, 0, n, -1);
   char *o = out;
   for (unsigned i = 0; i < n && o < out + sizeof out - 4; i++) o = put_u8(o, bcp[i]);
@@ -212,7 +210,7 @@ unsigned txt_order(const uint8_t *t, unsigned n, int base, const uint16_t **cp, 
     const char *p = (const char *)t + i;
     uint32_t c = utf8_next(&p);
     i = (unsigned)((const uint8_t *)p - t);
-    bcp[k] = c > 0xffff ? 0xfffd : (uint16_t)c;
+    bcp[k] = c > 0xffff ? 0xfe0f : (uint16_t)c;
     btag[k++] = (uint8_t)seg;
   }
   bidi_line(bcp, blv, btag, k, base);
@@ -365,6 +363,7 @@ static int latin_upper(uint32_t c) {
   return 0;
 }
 static uint32_t base_letter(uint32_t c) {
+  c = fx_plain(c);
   if (c < 0x80) return c;
   unsigned lo = 0, hi = FOLD_MAPPINGS;
   while (lo < hi) {
