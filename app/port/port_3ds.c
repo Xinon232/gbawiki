@@ -19,6 +19,9 @@
 #include "port.h"
 #include "ff.h"
 #include "scale3ds.h"
+
+/* The main thread's stack (libctru gives 32 KB). */
+u32 __stacksize__ = 256 * 1024;
 extern int scr_w, scr_h;
 
 #define H 240
