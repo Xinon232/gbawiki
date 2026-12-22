@@ -790,7 +790,7 @@ def build(a, log=print, stop=lambda: False):
 
     redirects, titles, offsets = [], [], []
     global _POOL, _MS
-    pool = _POOL = mp.Pool(jobs)
+    pool = _POOL = mp.get_context('spawn').Pool(jobs)   # (spawn: safe beside the threads of a window)
     first = []
     blocks = None
     count = n = 0
