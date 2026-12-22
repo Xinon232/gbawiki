@@ -54,3 +54,6 @@ tables, references, images and most templates are left out, and the text is
 split into sections. Each article's full history and authors are on
 Wikipedia under the same title. Editions you make and share fall under the
 same licence.
+
+**Devanagari** (Hindi, Marathi; `deva_shape.h`, `font_deva.h`): letters drawn in the
+SuperFW style and shaping by halimj, GPL-3.0-or-later.

@@ -80,7 +80,7 @@ def main():
         d = Path(d)
         (d / 'h.c').write_text(HARNESS)
         exe = d / 'h'
-        subprocess.run(['cc', '-O2', '-Wall', '-DCLEAN_TEST', f'-I{R / "app" / "src"}', d / 'h.c', a.clean_c,
+        subprocess.run(['cc', '-O2', '-Wall', '-DCLEAN_TEST', f'-I{R / "app" / "src"}', f'-I{R / "app" / "vendor" / "superfw_font"}', d / 'h.c', a.clean_c,
                         '-o', exe], check=True)
         inp = b''.join(struct.pack('<I', len(s)) + s for s in secs)
         r = subprocess.run([exe], input=inp, capture_output=True)

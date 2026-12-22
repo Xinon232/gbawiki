@@ -2,13 +2,14 @@
  * Section text is cleaned once after reading (clean_section): symbols the
  * font lacks become ASCII (minus, arrows, euro...), invisible marks are
  * dropped, Arabic letters are shaped (their joined forms and lam-alef, as
- * Ghoulam glyphs at AR_PUA + glyph), and each run of letters from scripts the
- * font can't draw (Hindi, Hebrew...) becomes one "..." in place of a row of
+ * Ghoulam glyphs at AR_PUA + glyph), Devanagari syllables too (deva_shape.h), and each run of letters from scripts the
+ * font can't draw (Tamil, Hebrew...) becomes one "..." in place of a row of
  * missing-letter boxes. Also built on the PC by tests/test_clean.py. */
 #include <stdint.h>
 #include <string.h>
 #include "clean.h"
 #include "arabic_data.h"
+#include "deva_shape.h"
 #if defined(__arm__) && !defined(CLEAN_TEST)    /* the byte loops run from fast RAM, in ARM code */
 #define CLEAN_FAST __attribute__((section(".iwram.code"), target("arm"), noinline))
 #else
@@ -17,6 +18,23 @@
 
 uint32_t utf8_next(const char **s);
 int txt_has(uint32_t c);
+
+static unsigned dv_put(char *o, const uint16_t *g, unsigned k) {
+  for (unsigned i = 0; i < k; i++) {
+    *o++ = (char)(0xe0 | g[i] >> 12); *o++ = (char)(0x80 | (g[i] >> 6 & 63)); *o++ = (char)(0x80 | (g[i] & 63));
+  }
+  return 3 * k;
+}
+/* The syllable at p as UTF-8 glyph codes in t; its end in the text to *q. */
+unsigned dv_utf8(const char *p, const char *e, char *t, const char **q) {
+  uint16_t in[DV_MAX_IN], g[DV_MAX_OUT];
+  unsigned n = 0, used;
+  for (const char *r = p; r + 2 < e && n < DV_MAX_IN && (unsigned char)*r >= 0xe0 && (unsigned char)*r < 0xf0 && r[1] && r[2]; r += 3)
+    in[n++] = (uint16_t)((r[0] & 15) << 12 | (r[1] & 63) << 6 | (r[2] & 63));
+  n = dv_shape(in, n, g, &used);
+  *q = p + 3 * used;
+  return dv_put(t, g, n);
+}
 
 int ar_joins(uint32_t c) {
   return c >= AR_FIRST && c <= AR_LAST && ar_form[c - AR_FIRST][0] ? ar_join[c - AR_FIRST] : -1;
@@ -34,7 +52,7 @@ int ar_lam_alef(uint32_t alef, int before) {
 /* ---- the cleaning ----
  * Section text is cleaned once after reading: symbols become ASCII
  * (minus, arrows, euro...), invisible marks are dropped, and each run of
- * letters from scripts the font can't draw (Chinese, Arabic, Hindi...)
+ * letters from scripts the font can't draw (Hebrew, Tamil...)
  * becomes one "..." in place of a row of missing-letter boxes. */
 static int is_dropped(uint32_t c) {
   return (c >= 0x0300 && c <= 0x036f) || (c >= 0x0483 && c <= 0x0489) ||
@@ -62,13 +80,14 @@ static const char *ascii_for(uint32_t c) {
   return 0;
 }
 
-enum { CH_KEEP, CH_DROP, CH_MAP, CH_NONE, CH_ARABIC };
+enum { CH_KEEP, CH_DROP, CH_MAP, CH_NONE, CH_ARABIC, CH_DEVA };
 static int classify(uint32_t c, const char **map) {
   static const char digits[] = "0\0001\0002\0003\0004\0005\0006\0007\0008\0009";
   if (c < 0x80) return CH_KEEP;
   if (c < 0x250) return c == 0x00ad ? CH_DROP : CH_KEEP;   /* (Latin: all in the font; soft hyphen dropped) */
   if (c >= 0x2010 && c <= 0x2026) return CH_KEEP;          /* (dashes, quotes, bullets: in the symbol font) */
   if (ar_joins(c) >= 0) return CH_ARABIC;
+  if (dv_script(c)) return CH_DEVA;
   if (c >= 0x660 && c <= 0x669) { *map = digits + 2 * (c - 0x660); return CH_MAP; }   /* Arabic-Indic digits */
   if (c >= 0x6f0 && c <= 0x6f9) { *map = digits + 2 * (c - 0x6f0); return CH_MAP; }
   if (is_dropped(c)) return CH_DROP;
@@ -152,6 +171,14 @@ CLEAN_FAST static uint32_t clean_text(const uint8_t *src, uint32_t len, uint8_t 
       }
       uint32_t cp = AR_PUA + (uint32_t)g;
       PUT(0xe0 | cp >> 12); PUT(0x80 | (cp >> 6 & 63)); PUT(0x80 | (cp & 63));
+      continue;
+    }
+    if (k == CH_DEVA) {                       /* a syllable: its glyph codes (never more than characters) */
+      char t[DV_MAX_OUT * 3];
+      unsigned m = dv_utf8((const char *)src + i, (const char *)src + len, t, &q);
+      i = (uint32_t)(q - (const char *)src);
+      for (unsigned x = 0; x < m; x++) PUT(t[x]);
+      joined = 0;
       continue;
     }
     if (c == 0x200d) { joined = 1; i += n; continue; }

@@ -140,7 +140,26 @@ unsigned txt_advance(uint32_t c) {   /* gbawiki: one letter of txt_width */
   return (unsigned)glyph(c, &g) * reps(c);
 }
 
+/* Titles and other text that was not cleaned: its Devanagari shaped. */
+static int has_deva(const char *s) {
+  for (const uint8_t *b = (const uint8_t *)s; *b; b++) if (*b == 0xe0 && (b[1] & 0xfe) == 0xa4) return 1;
+  return 0;
+}
+static char out[1024];      /* a line as it is drawn (shaped, in screen order) */
+static const char *deva(const char *s) {
+  if (!has_deva(s)) return s;
+  char *o = out;
+  const char *e = s + strlen(s);
+  unsigned n = 0;
+  while (*s && n + DV_MAX_OUT * 3 < sizeof out) {
+    if (*s == (char)0xe0 && (s[1] & 0xfe) == (char)0xa4) n += dv_utf8(s, e, o + n, &s);
+    else o[n++] = *s++;
+  }
+  o[n] = 0;
+  return o;
+}
 unsigned txt_width(const char *s) {
+  s = deva(s);
   unsigned w = 0;
   while (*s) {
     uint32_t c = utf8_next(&s);
@@ -160,7 +179,6 @@ static uint16_t cols[SCR_W_MAX > 256 ? SCR_W_MAX : 256];   /* (one text line's c
 #include "bidi_line.h"
 static uint16_t bcp[320];
 static uint8_t blv[320], btag[320];
-static char out[1024];
 static int raw;
 void txt_raw(int on) { raw = on; }
 static char *put_u8(char *o, uint32_t c) {
@@ -171,6 +189,7 @@ static char *put_u8(char *o, uint32_t c) {
 }
 static const char *visual(const char *s) {
   if (raw) return s;
+  s = deva(s);
   const uint8_t *b = (const uint8_t *)s;
   int any = 0;
   for (; *b; b++)
