@@ -21,8 +21,9 @@ MODELS = {   # name: (runner, environment)
     'omega': ('omega', {}),
     'omega-blue': ('omega', {'EZFO_BLUE': '1'}),   # Omega DE B: game at PSRAM page 0x0400
     'everdrive': ('everdrive', {'SDHC': '1'}),
+    'everdrive-pro': ('everdrive-pro', {}),
 }
-RUNNER_DEFS = {'supercard': [], 'omega': ['-DEZFO_MODEL'], 'everdrive': ['-DEDGBA_MODEL']}
+RUNNER_DEFS = {'supercard': [], 'omega': ['-DEZFO_MODEL'], 'everdrive': ['-DEDGBA_MODEL'], 'everdrive-pro': ['-DEDGBA_MODEL', '-DEDGBA_PRO_MODEL']}
 
 # stats.h screens
 SCR = dict(LIST=1, CHOICE=7, MESSAGE=10, SEARCH=40, ARTICLE=41, READER=42, EDITION=43, MENU=44, ABOUT=45, BOOKMARKS=46, CONFIRM=47, CONTROLS=48, HISTORY=49)

@@ -1428,7 +1428,7 @@ static int settings(void) {
 /* ================= start ================= */
 #ifndef GBW_PORT
 static const char *cart_name(unsigned k) {
-  return k == CART_SUPERCARD ? "SuperCard" : k == CART_EZFO ? "EZ-Flash Omega" : k == CART_EDGBA ? "EverDrive" : "no card";
+  return k == CART_SUPERCARD ? "SuperCard" : k == CART_EZFO ? "EZ-Flash Omega" : k == CART_EDGBA ? "EverDrive" : k == CART_EDPRO ? "EverDrive Pro" : "no card";
 }
 #endif
 
