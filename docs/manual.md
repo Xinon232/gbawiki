@@ -41,8 +41,8 @@ history. Nothing needs the internet once the fact file is on the card.
 
 gbawiki does not come with Wikipedia: you make it yourself with the
 *gbawiki builder*, which downloads a Wikipedia from dumps.wikimedia.org and
-turns it into a fact file. It offers 25 languages in the Latin, Greek and
-Cyrillic alphabets, from the compact Simple English to the full English
+turns it into a fact file. It offers 27 languages in the Latin, Greek,
+Cyrillic and Devanagari scripts, from the compact Simple English to the full English
 Wikipedia, each with its download size and roughly how much space it takes
 on the SD card. *Full articles* keeps every section; *Summary and Facts
 only* keeps just the start of each article and needs much less space.

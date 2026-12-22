@@ -33,13 +33,14 @@ VERSION = '1.1.2'
 DUMP = 'https://dumps.wikimedia.org/{c}wiki/latest/{c}wiki-latest-pages-articles-multistream.xml.bz2'
 INDEX = 'https://dumps.wikimedia.org/{c}wiki/latest/{c}wiki-latest-pages-articles-multistream-index.txt.bz2'
 CONNECTIONS = 2   # (dumps.wikimedia.org slows each connection down; two at once roughly double the speed)
-# (code, name): Wikipedias in scripts gbawiki's font has (Latin, Greek, Cyrillic)
+# (code, name): Wikipedias in scripts gbawiki's font has (Latin, Greek, Cyrillic, Devanagari)
 WIKIS = [
     ('simple', 'Simple English'), ('en', 'English'), ('de', 'German'), ('fr', 'French'), ('es', 'Spanish'),
     ('it', 'Italian'), ('pt', 'Portuguese'), ('nl', 'Dutch'), ('pl', 'Polish'), ('sv', 'Swedish'),
     ('da', 'Danish'), ('no', 'Norwegian'), ('fi', 'Finnish'), ('cs', 'Czech'), ('hu', 'Hungarian'),
     ('ro', 'Romanian'), ('tr', 'Turkish'), ('ca', 'Catalan'), ('id', 'Indonesian'), ('vi', 'Vietnamese'),
     ('el', 'Greek'), ('ru', 'Russian'), ('uk', 'Ukrainian'), ('bg', 'Bulgarian'), ('sr', 'Serbian'),
+    ('hi', 'Hindi'), ('mr', 'Marathi'),
 ]
 CARD = 0.47      # card size / dump size (Simple English: 392 MB multistream dump -> 184 MB)
 CARD_BY = {'en': 0.44}   # measured: English 27.1 GB dump -> 11.85 GB (more markup in the dump)
