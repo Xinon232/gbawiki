@@ -6,7 +6,9 @@ an edition made by tools/build_wiki.py (checked against tools/read_wiki.py).
 
 TEST ONLY, not hardware proof."""
 import argparse
+import os
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
@@ -348,6 +350,8 @@ def t_listnav(c):
     check('Section list: Up on Summary wraps to the last section', d['sel'] == d['count'] - 1 and d['count'] > 2, f"sel {d['sel']} count {d['count']}")
     d = c.run(keys('+60:', open_article('abba'), '+20:UP', '+20:DOWN', '+20:'))
     check('Section list: Down on the last section wraps to Summary', d['sel'] == 0, f"sel {d['sel']}")
+    d = c.run(keys('+60:', open_article('abba'), '+20:A', f'w{SCR["READER"]}:', '+20:SELECT+DOWN:70', '+10:'))
+    check('Settings opened with Down still held: the cursor stays', d['screen'] == SETTINGS and d['sel'] == 0, f"screen {d['screen']} sel {d['sel']}")
 
 
 def t_resume(c):
@@ -713,8 +717,50 @@ def t_fold(c):
               f"article {d['article']} want {c.aid(want)}")
 
 
+TORN = ('Torn - ' + 'a power cut left this name half written, ' * 6)[:251] + '.txt'   # 255 characters: 19 entries, more than a sector
+
+
+def t_torn(c):
+    """exFAT: a power cut while a name is written leaves half an entry set in /gbawiki, and FatFs then
+    fails every lookup that reaches it (no new file, so nothing is saved). The app repairs its folder at the start (exfat_repair) and reads and saves as before."""
+    sys.path.insert(0, str(common.R / 'gbasd' / 'tests' / 'exfat_kit'))
+    from exfat_read import Volume
+    img = c.work / 'card-torn.img'
+    common.make_card(img, c.work, editions=[(c.edition, c.name)], fs='exfat')
+    env = dict(os.environ, LARGE_CARDS_BUILD=str(c.work / 'card-build'))
+
+    def tool(*a):
+        return subprocess.run([sys.executable, str(common.CARD_PY), 'tool', str(img), *map(str, a)], capture_output=True, text=True, env=env)
+    src = c.work / 'torn.txt'
+    src.write_bytes(b'x')
+    r = tool('put', src, '/gbawiki/' + TORN)
+    v = Volume(str(img))
+    _, _, size, first, contiguous = v.find('/gbawiki')
+    clusters = v.chain(first, size, contiguous)
+    raw = v.data(first, size, contiguous)
+    at = 0
+    while raw[at] and not (raw[at] == 0x85 and raw[at + 1] == 18):   # the only one that long
+        at += 32
+    end, cut = at + 32 * 19, (at // 512 + 1) * 512
+    ready = raw[at] == 0x85 and cut < end
+    if ready:
+        with open(img, 'r+b') as f:                  # the entries past the first sector were never written
+            for off in range(cut, end, 32):
+                k, inside = divmod(off, v.cluster)
+                f.seek(v.base + v.heap + (clusters[k] - 2) * v.cluster + inside)
+                f.write(bytes(32))
+    broken = tool('put', src, '/gbawiki/new.txt').returncode != 0
+    check('torn entry set in /gbawiki: FatFs alone cannot make a file there', ready and broken, f'{r.stderr[-200:]} ready {ready} broken {broken}')
+    d = c.run(keys('+60:', open_article('abba'), '+20:'), img=img)
+    check('the app repairs it at the start: the fact file opens, an article is read',
+          d['wiki_ok'] == 1 and d['articles'] == c.wiki.articles and d['article'] == c.aid('ABBA'),
+          f"ok {d['wiki_ok']} articles {d['articles']} error {d['error']}")
+    h = common.card_read(img, f'/gbawiki/{c.name}.hst', c.work)
+    check('and saves again (the history file)', bool(h) and h[:4] == b'GWH2', repr(h and h[:8]))
+
+
 TESTS = dict(boot=lambda c: boot(c), pages=t_pages, sleep=t_sleep, search=t_search, cursor=t_results_cursor, fold=t_fold, reader=t_reader, glyphs=t_glyphs, arabic=t_arabic, links=t_links, backlink=t_backlink, bm_limits=t_bm_limits, display=t_display,
-             settings=t_settings, resume=t_resume, listnav=t_listnav, bookmarks=t_bookmarks, history=t_history, models=t_models)
+             settings=t_settings, resume=t_resume, listnav=t_listnav, bookmarks=t_bookmarks, history=t_history, torn=t_torn, models=t_models)
 
 
 def main():

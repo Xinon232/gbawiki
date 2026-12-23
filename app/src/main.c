@@ -5,6 +5,8 @@
  * screen, A follows it, B goes back). Mode 4 with two pages (screen.h). */
 #include <string.h>
 #include "ff.h"
+#include "alloc_hint.h"
+#include "exfat_repair.h"
 #ifdef GBW_PORT
 #include "port.h"
 #else
@@ -950,7 +952,7 @@ static int reader(void) {
       last_sec = cur_sec;
       return GO_ARTICLE;
     }
-    if (p & KEY_START) { bookmark_current(); input_reset(); draw_reader(); }
+    if (p & KEY_START) { bookmark_current(); draw_reader(); }   /* (a key pressed meanwhile and still down counts) */
     if (p & KEY_SELECT) {                    /* SELECT: Settings; B there comes back to this place */
       sec_top[cur_sec] = (uint16_t)top;
       int g = settings_from_article();
@@ -1514,6 +1516,8 @@ int main(void) {
     fatal(t);
   }
 #endif
+  exfat_repair_dir(&fs, "/gbawiki", 1);            /* a name a power cut left half written (exFAT) */
+  gbasd_alloc_hint(&fs, "/gbawiki");               /* the first save looks for free space near our files */
   choose_edition();
   writer_begin("");
   s->state = ST_PICKER;
