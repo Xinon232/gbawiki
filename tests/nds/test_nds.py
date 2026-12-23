@@ -4,6 +4,8 @@ through DLDI). Usage:
   tests/nds/test_nds.py nds/gbawiki.nds EDITION_DIR [workdir]
 EDITION_DIR holds an edition's files (NAME-000.dat, .art, .blk, .idx, .inf),
 which go in /gbawiki/ on the card. MELONDS=path to melonDS.
+melonDS's flashcart driver runs on the ARM9; most real ones run on the ARM7:
+test a build with EXTRA_DEFS=-DCARD_ON_ARM7 as well.
 Checks:
 1. The search on the bottom screen, the top one dark.
 2. An article opens (its sections), a section opens in the reader, 256 wide.
@@ -11,6 +13,7 @@ Checks:
 4. The lid closed: both screens dark; opened: the same page again.
 5. Hold X 1 s: the top screen, saved in /gbawiki/SCREEN.NDS and after a
    restart; hold X again: the bottom.
+   A Mac's ._NAME.inf is ignored; a broken fact file leads to the list.
 6. The files on the card are the GBA ones (nothing new is written but the
    screen choice and the GBA app's own files).
 """
@@ -60,6 +63,8 @@ def main():
     work = Path(sys.argv[3] if len(sys.argv) > 3 else '/tmp/gbawiki-nds-test').resolve()
     work.mkdir(parents=True, exist_ok=True)
     files = {'/gbawiki/' + f.name: f.read_bytes() for f in ed.iterdir() if f.is_file()}
+    name = next(ed.glob('*.inf')).stem
+    files[f'/gbawiki/._{name}.inf'] = b'\0\5\x16\7' + b'\0' * 508      # (a Mac's own file: not a fact file)
     mb = max(64, (sum(len(v) for v in files.values()) >> 20) + 64)
     img = work / 'card.img'
     melon.make_card(img, files, mb=mb)
@@ -103,6 +108,18 @@ def main():
     new = sorted({n.rstrip('/').split('/')[-1] for n in names} - {k.split('/')[-1] for k in files})
     check('the edition files untouched', all(melon.read_card(img, k) == v for k, v in files.items() if len(v) < 4 << 20))
     print('     files the app wrote:', ', '.join(new))
+
+    # a broken fact file chosen before: not the end, the list comes and the good one opens and is saved
+    files['/gbawiki/aaa.inf'] = b'\0' * 512
+    files['/gbawiki/GBAWIKI.SYS'] = b'aaa\0\0\0\0'
+    melon.make_card(img, files, mb=mb)
+    out = work / 'c'
+    melon.run(rom, img, ['wait 6000', 'shot broken', 'tap A', 'wait 1500', 'shot list', 'tap DOWN', 'wait 500', 'tap A',
+                         'wait 3000', 'shot search'], out)
+    check('a broken fact file: a list to choose from, the good one opens',
+          same(screens(out / 'search.png')[1], screens(work / 'a' / 'search.png')[1]))
+    saved = melon.read_card(img, '/gbawiki/GBAWIKI.SYS')
+    check('the good one is saved', saved.startswith(name.encode() + b'\0'), repr(saved))
 
     print(f'{len(FAILS)} failed' if FAILS else 'all passed')
     return 1 if FAILS else 0

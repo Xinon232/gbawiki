@@ -57,7 +57,7 @@ int wiki_editions(char names[][20], unsigned max) {
   if (f_opendir(&dir, DIR_NAME) != FR_OK) return -WE_NO_FOLDER;
   unsigned n = 0;
   while (n < max && f_readdir(&dir, &fi) == FR_OK && fi.fname[0]) {
-    if (fi.fattrib & AM_DIR) continue;
+    if ((fi.fattrib & AM_DIR) || fi.fname[0] == '.') continue;   /* (a Mac leaves "._NAME.inf" beside NAME.inf) */
     size_t l = strlen(fi.fname);
     if (l < 5 || l > 23) continue;
     const char *e = fi.fname + l - 4;

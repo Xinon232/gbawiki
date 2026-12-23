@@ -1209,8 +1209,11 @@ void ui_night_changed(unsigned on) {
   if (wiki.name[0]) save_edition(wiki.name);
 }
 
-/* opens edition i (fatal when it cannot be read: its files are missing) */
-static void open_edition(int i) {
+static void fatal(const char *t);
+
+/* opens edition i, 1 when it worked; 0 after a message when it cannot be read but there are others to
+   choose (the only one: the message stays) */
+static int open_edition(int i) {
   ui_message("gbawiki", "Opening the fact file...");
   int r = wiki_open(ed_names[i]);
   STATS->wiki_ok = (uint32_t)r;
@@ -1221,9 +1224,11 @@ static void open_edition(int i) {
     o = fmt_s(o, ed_names[i]);
     o = fmt_s(o, "\ncould not be opened (");
     o = fmt_u(o, (uint32_t)r);
-    fmt_s(o, ").\n\nAre all its files there?");
-    for (;;) message("gbawiki", m);
+    fmt_s(o, n_eds > 1 ? ").\n\nAre all its files there?\n\nA: choose another one" : ").\n\nAre all its files there?");
+    do message("gbawiki", m); while (n_eds < 2);
+    return 0;
   }
+  return 1;
 }
 
 static int cur_edition(void) {
@@ -1238,7 +1243,10 @@ static int choose_fact_file(void) {
   int now = cur_edition();
   int pick = ui_choose("Fact file", opts, (unsigned)n_eds, (unsigned)now, SCR_EDITION);
   if (pick < 0 || pick == now) return 0;
-  open_edition(pick);
+  if (!open_edition(pick)) {                        /* back to the one before */
+    if (!open_edition(now)) fatal("No fact file could be opened.\n\nTurn the console off and\ncopy the files again.");
+    return 1;
+  }
   save_edition(ed_names[pick]);
   STATS->editions_switched++;
   return 1;
@@ -1449,13 +1457,13 @@ static void choose_edition(void) {
   if (saved_edition(last))
     for (int i = 0; i < n_eds; i++) if (!strcmp(ed_names[i], last)) pick = i;
   if (pick < 0 && n_eds == 1) pick = 0;
-  if (pick < 0) {
+  if (pick >= 0 && open_edition(pick)) return;
+  for (;;) {                                       /* saved once it has opened: a broken one is not taken again at every start */
     static const char *opts[WIKI_MAX_EDITIONS];
     for (int i = 0; i < n_eds; i++) opts[i] = ed_labels[i];
     do pick = ui_choose("Choose a fact file", opts, (unsigned)n_eds, 0, SCR_EDITION); while (pick < 0);
-    save_edition(ed_names[pick]);
+    if (open_edition(pick)) { save_edition(ed_names[pick]); return; }
   }
-  open_edition(pick);
 }
 
 /* after another fact file was opened: nothing of the old one is kept */
