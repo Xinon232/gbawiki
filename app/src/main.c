@@ -326,7 +326,7 @@ static void draw_run(int x, int y, const char *run, unsigned w, int in, unsigned
 static int piece_bidi(int x, int right_x, int y, const struct piece *p, uint16_t fg) {
   const uint8_t *t = text + p->off;
   unsigned n = p->len, ar = 0;
-  for (unsigned i = 0; i < n; i++) if ((t[i] >= 0xd6 && t[i] <= 0xdb) || (t[i] == 0xee && i + 1 < n && (t[i + 1] == 0xa0 || t[i + 1] == 0xa1))) { ar = 1; break; }
+  for (unsigned i = 0; i < n; i++) if ((t[i] >= 0xd8 && t[i] <= 0xdb) || (t[i] == 0xee && i + 1 < n && (t[i + 1] == 0xa0 || t[i + 1] == 0xa1))) { ar = 1; break; }
   if (!ar && right_x < 0) return 0;
   static uint8_t seg_in[64];
   static uint16_t seg_link[64];

@@ -175,7 +175,7 @@ static uint16_t cols[SCR_W_MAX > 256 ? SCR_W_MAX : 256];   /* (one text line's c
  * from its first letter, Latin words and numbers inside Arabic left to
  * right, brackets mirrored. Lines are wrapped first, so a phrase over two
  * lines keeps its order. Widths don't change. */
-#define BIDI_RTL(c) (((c) >= 0x590 && (c) <= 0x6ff) || ((c) >= AR_PUA && (c) < AR_PUA + AR_GLYPHS))
+#define BIDI_RTL(c) (((c) >= 0x600 && (c) <= 0x6ff) || ((c) >= AR_PUA && (c) < AR_PUA + AR_GLYPHS))
 #include "bidi_line.h"
 static uint16_t bcp[320];
 static uint8_t blv[320], btag[320];
@@ -193,7 +193,7 @@ static const char *visual(const char *s) {
   const uint8_t *b = (const uint8_t *)s;
   int any = 0;
   for (; *b; b++)
-    if (*b == 0xd6 || *b == 0xd7 || *b == 0xd8 || *b == 0xd9 || *b == 0xda || *b == 0xdb || (*b == 0xee && (b[1] == 0xa0 || b[1] == 0xa1))) { any = 1; break; }
+    if (*b == 0xd8 || *b == 0xd9 || *b == 0xda || *b == 0xdb || (*b == 0xee && (b[1] == 0xa0 || b[1] == 0xa1))) { any = 1; break; }
   if (!any) return s;
   unsigned n = 0;
   for (const char *p = s; *p; ) { if (n == 320) return s; uint32_t c = utf8_next(&p); bcp[n++] = c > 0xffff ? 0xfe0f : (uint16_t)c; }
